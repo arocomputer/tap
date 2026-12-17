@@ -16,3 +16,15 @@ body:
       description: Describe the smallest change that would help.
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part this is about, if you know. It labels the issue.
+      options:
+        - server
+        - registry
+        - auth
+        - agents
+        - cli
+        - bench
