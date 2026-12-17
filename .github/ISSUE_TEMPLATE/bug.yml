@@ -31,3 +31,24 @@ body:
       render: text
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: The part this is about, if you know. It labels the issue.
+      options:
+        - server
+        - registry
+        - auth
+        - agents
+        - cli
+        - bench
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Where it happens. It labels the issue.
+      multiple: true
+      options:
+        - macOS
+        - Linux

@@ -1,0 +1,32 @@
+{
+  "areas": {
+    "server": {
+      "description": "The router: serving, wiring and remote servers",
+      "paths": ["internal/server/**", "internal/wire/**", "internal/remote/**"]
+    },
+    "registry": {
+      "description": "Finding and registering MCP servers",
+      "paths": ["internal/registry/**", "internal/discovery/**"]
+    },
+    "auth": {
+      "description": "Sign-in and credentials for servers",
+      "paths": ["internal/auth/**"]
+    },
+    "agents": {
+      "description": "Connecting coding agents",
+      "paths": ["internal/agents/**"]
+    },
+    "cli": {
+      "description": "Commands and output",
+      "paths": ["cmd/tap/**", "internal/cli/**", "internal/human/**"]
+    },
+    "bench": {
+      "description": "The benchmark",
+      "paths": ["bench/**", "cmd/bench/**"]
+    }
+  },
+  "platforms": ["macOS", "Linux"],
+  "paths": {
+    "security": ["internal/auth/**", "SECURITY.md"]
+  }
+}

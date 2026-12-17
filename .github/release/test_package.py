@@ -47,4 +47,4 @@ class PackageTests(unittest.TestCase):
             formula = subprocess.check_output([str(root / ".github/release/formula.sh"), tag,
                                                str(out / "checksums.txt")], cwd=root, text=True)
             for digest in checksums.values():
-                self.assertIn(f"sha256 '{digest}'", formula)
+                self.assertIn(f'sha256 "{digest}"', formula)
