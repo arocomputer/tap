@@ -23,14 +23,22 @@ Replace `vX.Y.Z` with an existing release tag. Make sure the install directory i
 
 ## Install with Homebrew
 
-tap's repository is its own tap:
-
 ```sh
-brew tap fschrhunt/tap https://github.com/fschrhunt/tap
 brew install fschrhunt/tap/tap
 ```
 
-Update with `brew update && brew upgrade fschrhunt/tap/tap`.
+The formula lives in [fschrhunt/homebrew-tap](https://github.com/fschrhunt/homebrew-tap),
+and each release updates it, so `brew upgrade fschrhunt/tap/tap` brings the latest.
+
+If you tapped tap's own repository before (`brew tap fschrhunt/tap
+https://github.com/fschrhunt/tap`), that tap no longer gets updates. Swap it for the
+new one; your configuration stays where it is:
+
+```sh
+brew untap --force fschrhunt/tap
+brew tap fschrhunt/tap
+brew reinstall fschrhunt/tap/tap
+```
 
 ## Install from Releases
 

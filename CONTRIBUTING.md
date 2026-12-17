@@ -35,12 +35,10 @@ Dependabot opens one weekly pull request for dependency and GitHub Actions updat
 
 ## Formula updates
 
-After publication, the release workflow proposes the latest release's formula
-in a release PR against main. Review and merge after required checks pass;
-automation never merges it. An unchanged formula creates no PR. Retries reuse
-only an open PR from the same author containing one formula-only automation
-commit with identical content and file mode. Human edits and closed PRs require
-manual review and are never overwritten.
-If branch creation succeeds but PR creation fails, a retry opens the PR only
-after verifying the branch has one matching formula-only automation commit
-based on main.
+After publication, the release workflow writes the release's formula with
+`.github/release/formula.sh` and commits it to `Formula/tap.rb` in
+[fschrhunt/homebrew-tap](https://github.com/fschrhunt/homebrew-tap), but only
+while the release is the latest stable one, so a pre-release or an older tag
+never replaces it. The tap installs, tests and audits every formula on each
+change. To change the formula, change `formula.sh`; the next release brings it.
+`RELEASE_TOKEN` must be able to push to fschrhunt/homebrew-tap.
