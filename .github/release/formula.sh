@@ -1,9 +1,10 @@
 #!/bin/sh
 # Writes tap.rb, the Homebrew formula that installs a release's binary, from the release's
 # checksums.txt. Tags and digests are strictly validated before emitting Ruby literals.
-# The release workflow runs it after publishing; tap's repository is its own tap:
+# The release workflow runs it after publishing and commits the result to Formula/tap.rb in
+# fschrhunt/homebrew-tap:
 #
-#   brew tap fschrhunt/tap https://github.com/fschrhunt/tap && brew install fschrhunt/tap/tap
+#   brew install fschrhunt/tap/tap
 #
 # usage: .github/release/formula.sh vX.Y.Z CHECKSUMS > tap.rb
 set -eu

@@ -1,7 +1,7 @@
 name: Release
 
 # A release tag vX.Y.Z releases tap: the same checks as CI, archives for macOS and Linux with
-# checksums and build provenance, notes from CHANGELOG.md, a Homebrew formula PR, and a
+# checksums and build provenance, notes from CHANGELOG.md, the formula in fschrhunt/homebrew-tap, and a
 # real install of the release on both systems. .github/release/release.sh asks Actions to make the tag.#
 # CHANGELOG.md is an output. .github/release/release.sh starts this with
 # reviewed notes; the tag job adds them to CHANGELOG.md in a release commit on
@@ -78,6 +78,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
+          cache: false
           go-version: '1.26'
       # A release tag points at its release commit: one commit on top of main
       # that only adds the release's notes to CHANGELOG.md.
@@ -103,6 +104,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
+          cache: false
           go-version: '1.26'
       - name: Build archives and checksums
         env:
@@ -137,14 +139,13 @@ jobs:
           test -s notes.md
           gh release create "$TAG" dist/*.tar.gz dist/checksums.txt tap.release tap.release.sig tap.update --verify-tag --title "$TAG" --notes-file notes.md
 
-  # Refreshes the Homebrew formula after publishing the release.
+  # Puts the release's formula in fschrhunt/homebrew-tap once it's published.
   formula:
     needs: release
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
-      pull-requests: read
     concurrency:
       group: homebrew-formula
       cancel-in-progress: false
@@ -154,20 +155,24 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - name: Point the Homebrew formula at the release
+      - name: Write the formula for the release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "refs/tags/$TAG^{commit}^" origin/main
-          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-          test "$TAG" = "$latest" || { echo "Not the latest stable release; leaving the formula unchanged."; exit 0; }
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -O "$RUNNER_TEMP/checksums.txt"
-          .github/release/formula.sh "$TAG" "$RUNNER_TEMP/checksums.txt" > tap.rb
-          python3 .github/release/formula_pr.py
+          .github/release/formula.sh "$TAG" "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tap.rb"
+      # Commits it to Formula/tap.rb in fschrhunt/homebrew-tap while this is the latest
+      # stable release, so `brew upgrade` brings it.
+      - uses: arocomputer/actions/release/formula@602b09a319731ddc01ffd7ee0a4b16922ccd44c0 # main
+        with:
+          tag: ${{ github.ref_name }}
+          formula: ${{ runner.temp }}/tap.rb
+          tap: fschrhunt/homebrew-tap
+          name: tap
+          token: ${{ secrets.RELEASE_TOKEN }}
 
   install:
     needs: release

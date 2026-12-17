@@ -36,8 +36,8 @@ or modify a personal server config for tests.
 - `test/*_test.go`: black-box CLI and MCP tests with temporary configs.
 - `test/testdata/`: the CLI help snapshot.
 - `docs/`: user docs with examples; update them with any user-visible change.
-- `install.sh` and `tap.rb`: the checksum-verified installer and the Homebrew formula the
-  release workflow regenerates; tap's repository is its own tap.
+- `install.sh`: the checksum-verified installer. The Homebrew formula lives in
+  fschrhunt/homebrew-tap; the release workflow writes it with `.github/release/formula.sh`.
 - `.github/release/`: `release.sh` (review the notes, then dispatch Actions after CI passes),
   `changelog.sh` (the release commit's notes; never edit `CHANGELOG.md` by hand),
   `package.sh` (build archives), and the formula generator, PR helper and offline tests.

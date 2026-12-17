@@ -38,7 +38,6 @@ curl -fsSL https://get.fschrhunt.com/tap/tap.update -o ~/.config/update/tap.upda
 With Homebrew:
 
 ```sh
-brew tap fschrhunt/tap https://github.com/fschrhunt/tap
 brew install fschrhunt/tap/tap
 ```
 
