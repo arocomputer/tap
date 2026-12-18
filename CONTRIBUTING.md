@@ -6,6 +6,7 @@ Keep changes focused and write one test for each behavior worth protecting.
 Use Go 1.26 or newer and Python 3.9 or newer (standard library only):
 
 ```sh
+./x hooks                 # once per clone: the pre-commit hook
 ./x check                 # fmt, vet, build, race tests and release-tool tests
 ./x test ./internal/config # focused package tests
 ./x build -o tap ./cmd/tap # build the CLI
