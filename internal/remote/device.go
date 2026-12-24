@@ -239,7 +239,6 @@ func (m *deviceManager) enroll(code, name, role string) (string, string, error) 
 	if m.badAttempts >= 20 || len(m.registry.Devices) >= 64 {
 		return "", "", fmt.Errorf("pairing is temporarily unavailable")
 	}
-	*used = true
 	for _, char := range name {
 		if char < 0x20 || char == 0x7f {
 			return "", "", fmt.Errorf("invalid device name")
@@ -272,6 +271,8 @@ func (m *deviceManager) enroll(code, name, role string) (string, string, error) 
 	if err != nil {
 		return "", "", err
 	}
+	// The code is spent only once it has enrolled a device, so a refused name can be corrected.
+	*used = true
 	m.registry = registry
 	return id, token, nil
 }
