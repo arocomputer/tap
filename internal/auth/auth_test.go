@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
 )
 
 // provider is an MCP server behind its own OAuth authorization server: metadata, client
@@ -274,5 +275,28 @@ func TestFingerprintsRejectsNullGrant(t *testing.T) {
 	}
 	if _, _, err := Fingerprints(config); err == nil {
 		t.Fatal("Fingerprints accepted a null grant")
+	}
+}
+
+// TestSecretsDoNotFollowARedirectElsewhere pins that a token endpoint cannot pass a refresh
+// token on to another host by redirecting.
+func TestSecretsDoNotFollowARedirectElsewhere(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer other.Close()
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer tokens.Close()
+	config := filepath.Join(t.TempDir(), "servers.json")
+	err := update(Path(config), func(s *store) error {
+		s.Servers["guarded"] = &grant{URL: "https://example.invalid/mcp", ClientID: "c", TokenURL: tokens.URL, Token: &oauth2.Token{RefreshToken: "secret", Expiry: time.Unix(1, 0)}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Handler(config, "guarded", "https://example.invalid/mcp").(*handler).source.Token(); err == nil || leaked {
+		t.Fatalf("renewal = %v, redirect followed = %v; want an error and no request to the other host", err, leaked)
 	}
 }

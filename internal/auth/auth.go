@@ -254,9 +254,21 @@ type handler struct {
 	source *source
 }
 
+// newClient returns the client for every OAuth request. Those carry codes, refresh tokens and
+// client secrets, so a redirect is followed only within the origin it came from: anything
+// else would hand them to a host the person never signed in to.
+func newClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if from := via[0].URL; next.URL.Scheme != from.Scheme || next.URL.Host != from.Host || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+}
+
 // Handler returns the OAuth handler for a connection to the named server's endpoint.
 func Handler(configPath, name, endpoint string) sdk.OAuthHandler {
-	return &handler{source: &source{path: Path(configPath), name: name, endpoint: endpoint, client: &http.Client{Timeout: 30 * time.Second}}}
+	return &handler{source: &source{path: Path(configPath), name: name, endpoint: endpoint, client: newClient()}}
 }
 
 func (h *handler) TokenSource(context.Context) (oauth2.TokenSource, error) { return h.source, nil }
@@ -332,7 +344,7 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 	}
 
 	path := Path(o.ConfigPath)
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newClient()
 	signedIn := false
 	config := &sdk.AuthorizationCodeHandlerConfig{
 		RedirectURL:         redirect,

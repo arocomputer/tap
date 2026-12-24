@@ -274,9 +274,6 @@ func invoke(ctx context.Context, e Backend, settings config.Values, name string,
 	if result.Has("_meta") {
 		out.Set("_meta", result.Get("_meta"))
 	}
-	if result.Has("structuredContent") {
-		out.Set("structuredContent", result.Get("structuredContent"))
-	}
 	b, _ := wire.JSON(out, false)
 	var passed mcp.CallToolResult
 	if err := json.Unmarshal(b, &passed); err != nil {
