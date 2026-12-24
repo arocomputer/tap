@@ -144,7 +144,7 @@ func (r *SearchResult) lookUp(ids []string, all []discovery.Tool, notes map[stri
 			return unknownTool(id, slices.DeleteFunc(all, func(t discovery.Tool) bool { return t.Server != server }))
 		}
 		tool := full(all[i])
-		tool.OutputSchema = all[i].Definition.OutputSchema
+		tool.OutputSchema, tool.Annotations = all[i].Definition.OutputSchema, all[i].Definition.Annotations
 		r.Tools = append(r.Tools, tool)
 		if text := notes[all[i].Server]; text != "" {
 			if r.Notes == nil {
@@ -231,16 +231,21 @@ func full(t discovery.Tool) Tool {
 		}
 		schema = trimmed
 	}
-	return Tool{ID: t.ID, Description: describe(t.Definition), InputSchema: schema, Annotations: t.Definition.Annotations}
+	return Tool{ID: t.ID, Description: describe(t.Definition), InputSchema: schema}
 }
 
 // brief gives enough to choose a tool by: the first sentence of its description.
 func brief(t discovery.Tool) Tool {
-	text := strings.Join(strings.Fields(describe(t.Definition)), " ")
+	return Tool{ID: t.ID, Description: Brief(describe(t.Definition))}
+}
+
+// Brief is the first sentence of a description, on one line and no longer than a glance takes.
+func Brief(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
 	if end := strings.Index(text, ". "); end > 0 {
 		text = text[:end+1]
 	}
-	return Tool{ID: t.ID, Description: clip(text, 160)}
+	return clip(text, 160)
 }
 
 func describe(tool *mcp.Tool) string {

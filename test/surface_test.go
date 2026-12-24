@@ -35,8 +35,8 @@ func TestSurface(t *testing.T) {
 	}
 	equal(t, names, []string{"call", "search"})
 	contains(t, tools[1].(map[string]any)["description"].(string), "browser, docs, files, github, linear")
-	if size > 1700 {
-		t.Fatalf("an agent carries %d bytes with five services; it must stay under 1700", size)
+	if size > 1500 {
+		t.Fatalf("an agent carries %d bytes with five services; it must stay under 1500", size)
 	}
 }
 

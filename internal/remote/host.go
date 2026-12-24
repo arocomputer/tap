@@ -54,7 +54,7 @@ func Serve(ctx context.Context, path, version string, o HostOptions, say io.Writ
 	defer listener.Close()
 	pairing := newCodes(path)
 	return daemon.Run(ctx, path, version, func(ctx context.Context, e *registry.Engine) error {
-		fmt.Fprintf(say, "Serving this machine's servers to paired devices on https://%s\n", listener.Addr())
+		fmt.Fprintf(say, "Serving this machine's servers to paired devices on https://%s\n", reachable(listener.Addr()))
 		fmt.Fprintf(say, "Certificate fingerprint, to compare on the device: %s\n", fingerprint(cert.Certificate[0]))
 		fmt.Fprintf(say, "Pairing codes, good for one device each and 15 minutes:\n  execution  %s\n  admin      %s\n", pairing.byRole[Execution], pairing.byRole[Admin])
 		srv := &http.Server{Handler: Handler(ctx, path, version, e, pairing, fingerprint(cert.Certificate[0])), ReadHeaderTimeout: 10 * time.Second,
@@ -63,6 +63,18 @@ func Serve(ctx context.Context, path, version string, o HostOptions, say io.Writ
 		defer context.AfterFunc(ctx, func() { _ = srv.Close() })()
 		return srv.Serve(tls.NewListener(listener, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}))
 	})
+}
+
+// reachable is the address to type on a device. A listener on every interface has no address of
+// its own, so this machine's name stands in.
+func reachable(at net.Addr) string {
+	host, port, _ := net.SplitHostPort(at.String())
+	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		if name, err := os.Hostname(); err == nil {
+			host = name
+		}
+	}
+	return net.JoinHostPort(host, port)
 }
 
 func fingerprint(cert []byte) string {

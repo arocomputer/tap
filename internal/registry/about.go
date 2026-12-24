@@ -20,12 +20,23 @@ var (
 	opening = regexp.MustCompile(`(?i)^(?:(?:the|a|an|this|official|remote|hosted|simple|mcp|server|is|for)\s+)+`)
 )
 
+// advice marks a tool description that tells the agent what to do instead of what the tool does.
+var advice = regexp.MustCompile(`(?i)\b(?:always|never|must|should|you|use|call|before|when|first)\b`)
+
 // summarize says in a few words what a server is for: the start of its own description of
-// itself when it gives one, and otherwise what its tools act on, most common first.
+// itself when it gives one; for a server with hardly any tools, what one of them does; and
+// otherwise what its tools act on, most common first.
 func summarize(info *mcp.Implementation, tools []*mcp.Tool) string {
 	if info != nil {
 		if text := phrase(info.Description, info.Name); text != "" {
 			return text
+		}
+	}
+	if len(tools) <= 3 {
+		for _, tool := range tools {
+			if text := phrase(tool.Description, ""); text != "" && !advice.MatchString(text) {
+				return text
+			}
 		}
 	}
 	return subjects(tools)

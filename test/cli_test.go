@@ -251,7 +251,7 @@ func TestStateChangesAreSaidAndMissingOnesFail(t *testing.T) {
 func TestListExplainsUnavailableServers(t *testing.T) {
 	b := sandbox(t)
 	b.write(map[string]any{"servers": map[string]any{"fixture": definition(), "missing": map[string]any{"type": "stdio", "command": []string{"/nonexistent/tap-test-server"}}}})
-	equal(t, output(t, b.run("list")), "fixture  3 tools  data, echo, fail\nmissing  unavailable: its command was not found: /nonexistent/tap-test-server")
+	equal(t, output(t, b.run("list")), "fixture  3 tools  Return structured data\nmissing  unavailable: its command was not found: /nonexistent/tap-test-server")
 }
 
 // TestImport pins that an agent's servers are added once, what is left behind is explained,

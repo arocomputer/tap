@@ -104,7 +104,7 @@ func (s *shell) search(args []string) error {
 		return s.json(found)
 	}
 	for _, tool := range found.Tools {
-		_ = s.say("%s", strings.TrimRight(tool.ID+"\n  "+strings.ReplaceAll(tool.Description, "\n", "\n  "), " \t\r\n"))
+		_ = s.say("%s", strings.TrimSpace(tool.ID+"\n  "+registry.Brief(tool.Description)))
 	}
 	for _, id := range found.Names {
 		_ = s.say("%s", id)

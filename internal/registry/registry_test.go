@@ -50,6 +50,15 @@ func open(t *testing.T, name string, definition wire.Object) *Session {
 	return s
 }
 
+// TestFewToolsSpeakForTheServer pins that a server with hardly any tools is described by what
+// one of them does, unless that is an instruction to the agent.
+func TestFewToolsSpeakForTheServer(t *testing.T) {
+	tools := []*mcp.Tool{{Name: "migrate_guide", Description: "ALWAYS read this guide before migrating."}, {Name: "search_cloudflare_documentation", Description: "Search the Cloudflare documentation.\n\nMore."}}
+	if got := summarize(&mcp.Implementation{Name: "docs-ai-search"}, tools); got != "Search the Cloudflare documentation" {
+		t.Fatal(got)
+	}
+}
+
 // TestRedirectsKeepCredentials pins that a server cannot send tap, and the credentials it was
 // configured with, to another host.
 func TestRedirectsKeepCredentials(t *testing.T) {
