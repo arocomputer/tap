@@ -10,20 +10,30 @@
 
 ---
 
-tap is one MCP server that stands in for all of yours. Your agent loads two tools,
-`plugin_search` and `plugin_call`, instead of every tool from every server, and finds the rest
-when it needs them. Initialization instructions and the search tool description show which
-integrations tap contains, so the agent knows to use tap when you name one.
+tap is one MCP server that stands in for all of yours. You add servers and sign in to them once,
+and every coding agent on your machine can use them. Each agent loads two small tools instead of
+every tool from every server:
 
-Search or browse capabilities, inspect complete contracts, and call with validated arguments.
-Saved tools are searched without starting their servers, even across sessions; a server starts
-when one of its tools is called. With `tap config set references on`, large results can stay
-behind session-local references rather than filling the agent's context.
+- **`search`** finds a tool in your services and gives its input schema.
+- **`call`** runs it.
+
+A session begins with a line for each service, so the agent knows what it can reach:
+
+```text
+tap connects you to these services:
+- context7: up-to-date documentation and code examples for libraries
+- github: issues, pull requests, repositories
+- linear: issues and projects of the app team
+```
+
+tap writes those lines from what each server says about itself. You can
+[replace any of them](docs/servers.md#descriptions). Agents share one background process, so
+connections and tool lists are ready for the next one, and a server that is not used is not running.
 
 ## Install
 
-One binary for macOS or Linux; tap itself needs no Node runtime. The script downloads the
-release for your machine and checks it against the release's checksums:
+One binary for macOS or Linux. The script downloads the release for your machine and checks it
+against the release's checksums:
 
 ```sh
 curl -fsSL https://get.aro.computer/tap/install.sh | sh
@@ -63,37 +73,29 @@ See [Install](docs/install.md) for other clients, updates and troubleshooting.
 ## Use
 
 ```sh
-tap import --dry-run                               # preview your agents' existing servers
-tap import                                         # copy them into tap
-tap connect                                        # register tap with your coding agents
-tap list                                           # check connections and tool counts
-tap search create issue                            # see what your agent would find
+tap import --dry-run           # see the servers your agents already have
+tap import                     # copy them into tap
+tap list                       # check that they connect, and what agents are told
+tap connect                    # point your coding agents at tap
 ```
 
-After checking the imported servers, remove their original entries from your agents' configs,
-leaving tap. Import never changes those files. Start a new agent session to load tap.
+Then take the original entries out of your agents' configs, leaving tap; import never changes
+those files. Start a new agent session to load tap.
 
 To add servers yourself:
 
 ```sh
-tap add docs https://docs.example.com/mcp            # replace with your server's endpoint
-tap add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 tap add linear https://mcp.linear.app/mcp
-tap auth linear                                    # sign in after adding the server
+tap auth linear                # sign in through your browser
+tap add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 ```
 
-The filesystem example needs Node.js and an existing `~/notes` directory. Addresses under
-`example.com` are placeholders, not working MCP servers.
-
-`tap help` lists every command; `tap help COMMAND` shows its usage, flags and examples.
+See what your agent would find with `tap search create issue`. `tap help` lists every command.
 
 ## Docs
 
 [Install](docs/install.md) · [Servers](docs/servers.md) · [Command line](docs/cli.md) · [Settings](docs/settings.md) ·
-[How it works](docs/how-it-works.md) · [Remote](docs/remote.md)
-
-[Benchmarks](bench/README.md) explain reproducible retrieval comparisons and measured task-run
-evaluation. No competitor superiority claim is made without matched end-to-end measurements.
+[How it works](docs/how-it-works.md) · [Remote](docs/remote.md) · [Security](SECURITY.md) · [Benchmark](bench/README.md)
 
 ## License
 

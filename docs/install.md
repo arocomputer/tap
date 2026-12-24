@@ -1,7 +1,7 @@
 # Install
 
-tap is a single binary. It needs no Node runtime. Downstream servers may need their own runtimes.
-Release binaries support macOS and Linux on `amd64` (x86-64) and `arm64`.
+tap is a single binary for macOS and Linux, on `amd64` (x86-64) and `arm64`. Servers that you run
+as commands may need Node or another runtime of their own.
 
 ## Install with the script
 
@@ -99,7 +99,6 @@ First confirm that your shell can find tap:
 
 ```sh
 tap version
-tap help
 ```
 
 If your agents already have servers, preview and copy them before removing any original entries:
@@ -113,9 +112,7 @@ tap list
 Sign in with `tap auth NAME` if a server asks for it. Import reads your agents' configs but
 never changes them; see [Servers](servers.md#bringing-over-an-agents-servers).
 
-Register `tap` as an MCP server. Started by an agent with no arguments, it serves MCP over
-stdio; run bare in a terminal, it shows an introduction. tap connects the coding agents it
-finds on this machine:
+Then register tap with the agents it finds on this machine:
 
 ```sh
 tap connect             # every agent tap finds
@@ -167,13 +164,10 @@ for one project. Merge this entry into the existing config rather than replacing
 }
 ```
 
-tap exposes two tools, `plugin_search` and `plugin_call`, however many servers you add.
-It proxies tools, not resources, prompts or other MCP features. Keep a direct connection for
-servers whose non-tool features you need.
+tap offers two tools, `search` and `call`, however many servers you add. It passes on tools, not
+resources or prompts. Connect a server directly if you need those.
 
-To share connectors across machines, keep these same harness settings, start `tap remote serve`
-on the host, then run `tap remote pair NAME https://HOST:8443` on each client. See
-[Remote](remote.md) for the pairing steps. No VPN is required.
+To use one machine's servers from others, see [Remote](remote.md).
 
 ## Troubleshooting setup
 
@@ -182,15 +176,19 @@ on the host, then run `tap remote pair NAME https://HOST:8443` on each client. S
   may not inherit your shell's `PATH`.
 - **A server is unavailable:** run `tap list`, then `tap auth NAME` if it asks for sign-in.
   Check the endpoint, command and required runtime. Example addresses are placeholders.
-- **Tools are missing:** use `tap refresh NAME`, then `tap search --server NAME`.
-  Also check that the server's allow/deny policy permits them.
+- **Tools are missing:** run `tap list NAME`, then `tap search --server NAME`. The server's
+  [policy](servers.md#limiting-tools) may leave them out.
+- **A server needs a variable it does not get:** variables come from the environment of the agent.
+  An app started from a menu may not have the ones your shell sets.
+- **Something odd in the background:** `tap daemon status` names the log. `tap daemon stop` is safe
+  between calls; the next request starts it again.
 - **Duplicate tools:** remove the imported servers' original agent entries and start a new session.
 - **Unexpected config or target:** run `tap path` and `tap remote status`.
 
 ## Uninstall
 
 Take tap out of each agent's config, for example `claude mcp remove tap`, and put back any
-servers you still want there. Stop running tap processes. Remove a Homebrew installation
+servers you still want there. Run `tap daemon stop`. Remove a Homebrew installation
 with `brew uninstall arocomputer/tap/tap`; for a script or Go install, remove the installed binary:
 
 ```sh
