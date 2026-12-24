@@ -14,6 +14,7 @@ import (
 
 	"github.com/arocomputer/tap/internal/discovery"
 	"github.com/arocomputer/tap/internal/wire"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type corpus struct {
@@ -51,15 +52,14 @@ func run() error {
 	tools := make([]discovery.Tool, 0, len(c.Tools))
 	known := map[string]bool{}
 	for _, t := range c.Tools {
-		v, err := wire.DecodeExact(t.Definition)
-		if err != nil {
+		tool := &mcp.Tool{}
+		if err := json.Unmarshal(t.Definition, tool); err != nil {
 			return err
 		}
-		o, ok := v.(wire.Object)
-		if !ok || t.ID == "" || known[t.ID] {
+		if t.ID == "" || known[t.ID] {
 			return fmt.Errorf("invalid or duplicate tool %q", t.ID)
 		}
-		tools = append(tools, discovery.Tool{ID: t.ID, Server: t.Server, Definition: o})
+		tools = append(tools, discovery.Tool{ID: t.ID, Server: t.Server, Definition: tool})
 		known[t.ID] = true
 	}
 	recorded := map[string][]string{}
@@ -143,7 +143,7 @@ func run() error {
 			}
 			for _, t := range tools {
 				if t.ID == id {
-					b, _ := wire.JSON(t.Definition, false)
+					b, _ := wire.JSON(t.Definition)
 					bytesTotal += len(b)
 				}
 			}
@@ -175,10 +175,8 @@ func legacy(tools []discovery.Tool, query string) []string {
 	}
 	hits := []hit{}
 	for _, t := range tools {
-		name, _ := t.Definition.Get("name").(string)
-		title, _ := t.Definition.Get("title").(string)
-		description, _ := t.Definition.Get("description").(string)
-		hay := strings.ToLower(name + " " + t.Server + " " + title + " " + description)
+		name := t.Definition.Name
+		hay := strings.ToLower(name + " " + t.Server + " " + t.Definition.Title + " " + t.Definition.Description)
 		score := 0
 		for _, term := range legacyTokens(query) {
 			if !strings.Contains(hay, term) {

@@ -11,13 +11,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Tool is an immutable catalog record; ID is the exact downstream routing address.
 type Tool struct {
 	ID, Server string
-	Definition wire.Object
+	Definition *mcp.Tool
 }
 
 // Match associates a catalog record with a retrieval score, not a probability.
@@ -116,20 +116,28 @@ func terms(s string) []string {
 // schemaWords scans parameter names, descriptions and enum labels, not structural noise.
 func schemaWords(v any, word func([]byte)) {
 	switch x := v.(type) {
-	case wire.Object:
-		for _, f := range x {
-			switch f.Name {
-			case "description", "title", "enum":
-				scan(wire.String(f.Value), word)
-			case "properties":
-				if o, ok := f.Value.(wire.Object); ok {
-					for _, p := range o {
-						scan(p.Name, word)
-						schemaWords(p.Value, word)
+	case map[string]any:
+		for key, value := range x {
+			switch key {
+			case "description", "title":
+				if s, ok := value.(string); ok {
+					scan(s, word)
+				}
+			case "enum":
+				labels, _ := value.([]any)
+				for _, label := range labels {
+					if s, ok := label.(string); ok {
+						scan(s, word)
 					}
 				}
+			case "properties":
+				properties, _ := value.(map[string]any)
+				for name, property := range properties {
+					scan(name, word)
+					schemaWords(property, word)
+				}
 			default:
-				schemaWords(f.Value, word)
+				schemaWords(value, word)
 			}
 		}
 	case []any:
@@ -152,10 +160,10 @@ func words(t Tool, word func(field int, w []byte)) {
 	field = 1
 	scan(t.Server, emit)
 	field = 2
-	scan(stringField(t.Definition, "title"), emit)
-	scan(stringField(t.Definition, "description"), emit)
+	scan(t.Definition.Title, emit)
+	scan(t.Definition.Description, emit)
 	field = 3
-	schemaWords(t.Definition.Get("inputSchema"), emit)
+	schemaWords(t.Definition.InputSchema, emit)
 }
 
 // tally is what one tool holds of a query: how long each field is, and how often each field
@@ -342,6 +350,3 @@ func oneEdit(a, b string) bool {
 	}
 	return edits == 1
 }
-
-// stringField reads optional textual metadata without coercing arbitrary JSON.
-func stringField(o wire.Object, key string) string { s, _ := o.Get(key).(string); return s }

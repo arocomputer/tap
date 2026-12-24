@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestProviderRanking keeps exact provider identity ahead of identical competing operations.
 func TestProviderRanking(t *testing.T) {
-	tools := []Tool{{ID: "gmail.send_message", Server: "gmail", Definition: wire.Object{{Name: "name", Value: "send_message"}, {Name: "description", Value: "Send an email message"}}}, {ID: "slack.send_message", Server: "slack", Definition: wire.Object{{Name: "name", Value: "send_message"}, {Name: "description", Value: "Send a channel message"}}}}
+	tools := []Tool{{ID: "gmail.send_message", Server: "gmail", Definition: &mcp.Tool{Name: "send_message", Description: "Send an email message"}}, {ID: "slack.send_message", Server: "slack", Definition: &mcp.Tool{Name: "send_message", Description: "Send a channel message"}}}
 	ranked := Rank(tools, "please send my Slack mesage")
 	if len(ranked) == 0 || ranked[0].Tool.ID != "slack.send_message" {
 		t.Fatalf("wrong provider: %v", ranked)
@@ -19,7 +19,7 @@ func TestProviderRanking(t *testing.T) {
 
 // TestNoSubstringMatch prevents incidental character overlap from inventing capabilities.
 func TestNoSubstringMatch(t *testing.T) {
-	tools := []Tool{{ID: "files.delete_file", Server: "files", Definition: wire.Object{{Name: "description", Value: "Delete a file"}}}}
+	tools := []Tool{{ID: "files.delete_file", Server: "files", Definition: &mcp.Tool{Description: "Delete a file"}}}
 	if got := Rank(tools, "let"); len(got) > 0 {
 		t.Fatalf("substring produced match: %v", got)
 	}
@@ -31,7 +31,7 @@ func TestNoSubstringMatch(t *testing.T) {
 func TestWholeQueryBeforeAnyWord(t *testing.T) {
 	tool := func(id, description string) Tool {
 		server, _, _ := strings.Cut(id, ".")
-		return Tool{ID: id, Server: server, Definition: wire.Object{{Name: "description", Value: description}}}
+		return Tool{ID: id, Server: server, Definition: &mcp.Tool{Description: description}}
 	}
 	tools := []Tool{tool("github.get_me", "Details of the authenticated user"), tool("github.get_teams", "Teams of a user"),
 		tool("browser.browser_click", "Click an element"), tool("browser.browser_hover", "Hover over an element in the browser")}
@@ -82,7 +82,7 @@ func BenchmarkRank(b *testing.B) {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			tools := make([]Tool, size)
 			for i := range tools {
-				tools[i] = Tool{ID: fmt.Sprintf("server%d.list_records", i), Server: fmt.Sprintf("server%d", i), Definition: wire.Object{{Name: "name", Value: "list_records"}, {Name: "description", Value: "List customer records filtered by status"}}}
+				tools[i] = Tool{ID: fmt.Sprintf("server%d.list_records", i), Server: fmt.Sprintf("server%d", i), Definition: &mcp.Tool{Name: "list_records", Description: "List customer records filtered by status"}}
 			}
 			b.ReportAllocs()
 			for b.Loop() {

@@ -23,7 +23,7 @@ func read(t *testing.T, name, body string) (servers string, skipped []Skipped) {
 	for _, s := range c.Servers {
 		all.Set(s.Name, s.Def)
 	}
-	b, _ := wire.JSON(all, false)
+	b, _ := wire.JSON(all)
 	return string(b), c.Skipped
 }
 

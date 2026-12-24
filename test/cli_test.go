@@ -22,8 +22,8 @@ func TestCLI(t *testing.T) {
 	})
 	t.Run("add rejects dots because tool ids use server.tool", func(t *testing.T) {
 		r := sandbox(t).run("add", "bad.name", "https://example.invalid/mcp")
-		equal(t, r.status, 1)
-		contains(t, r.stderr, "cannot contain a dot: tool ids use server.tool")
+		equal(t, r.status, 2)
+		contains(t, r.stderr, "a server name cannot hold a dot: tool ids are server.tool")
 	})
 	t.Run("saved configs are owner-only", func(t *testing.T) {
 		b := sandbox(t)
@@ -44,10 +44,7 @@ func TestCLI(t *testing.T) {
 		b := sandbox(t)
 		output(t, b.run("add", "fixture", "--", fixtureBin, "--serve"))
 		r := decode(t, output(t, b.run("list", "--json"))).(map[string]any)
-		equal(t, r["config"], b.config)
-		row := r["integrations"].([]any)[0].(map[string]any)
-		equal(t, row["tools"], float64(3))
-		equal(t, row["availability"], "reachable")
+		equal(t, r["servers"].([]any)[0].(map[string]any)["tools"], 3.0)
 	})
 	for _, command := range []string{"list", "search", "call"} {
 		t.Run(command+" drains server stderr", func(t *testing.T) {
@@ -63,12 +60,8 @@ func TestCLI(t *testing.T) {
 			r := b.run(append(args, "--json")...)
 			body := decode(t, output(t, r)).(map[string]any)
 			equal(t, r.stderr, "")
-			if command == "list" {
-				equal(t, body["integrations"].([]any)[0].(map[string]any)["tools"], float64(3))
-			}
 			if command == "search" {
-				equal(t, body["matches"].([]any)[0].(map[string]any)["id"], "fixture.echo")
-				equal(t, body["unavailable"], []any{})
+				equal(t, ids(body), []string{"fixture.echo"})
 			}
 		})
 	}
@@ -80,13 +73,13 @@ func TestCLI(t *testing.T) {
 			contains(t, r.stderr, `there is no "`+alias+`" command`)
 		})
 	}
-	t.Run("local server type is rejected", func(t *testing.T) {
+	t.Run("one wrong definition costs one server", func(t *testing.T) {
 		b := sandbox(t)
-		def := definition()
-		def["type"] = "local"
-		b.write(map[string]any{"servers": map[string]any{"fixture": def}})
-		r := decode(t, output(t, b.run("list", "--json"))).(map[string]any)
-		contains(t, r["integrations"].([]any)[0].(map[string]any)["error"].(string), `unsupported type "local"`)
+		typo := map[string]any{"url": "https://example.invalid/mcp", "bearerTokenEvn": "TOKEN"}
+		b.servers(map[string]any{"fixture": definition(), "typo": typo})
+		r := output(t, b.run("list"))
+		contains(t, r, "fixture  3 tools")
+		contains(t, r, `typo     unavailable: its definition is wrong: unknown field "bearerTokenEvn"`)
 	})
 	t.Run("corrupt config errors name the file", func(t *testing.T) {
 		b := sandbox(t)
@@ -132,84 +125,62 @@ func TestConfigSymlink(t *testing.T) {
 // TestCLIArguments protects merging JSON input with string overrides.
 func TestCLIArguments(t *testing.T) {
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition()}})
+	b.servers(map[string]any{"fixture": definition()})
 	equal(t, output(t, b.run("call", "fixture.echo", "--args", `{"message":"json"}`, "message=override")), "override")
 }
 
 // TestToolErrorExitCode pins that a tool's own error fails the command, with what it said on stdout.
 func TestToolErrorExitCode(t *testing.T) {
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition()}})
+	b.servers(map[string]any{"fixture": definition()})
 	equal(t, b.run("call", "fixture.fail"), result{1, "fixture failure\n", "tap: fixture.fail reported an error\n"})
 }
 
-// TestJSONDiagnostics pins the original diagnostics for malformed config and arguments.
-func TestJSONDiagnostics(t *testing.T) {
-	cases := []struct{ input, message string }{
-		{"{ invalid", "Expected property name or '}' in JSON at position 2 (line 1 column 3)"},
-		{`{"a":1,}`, "Expected double-quoted property name in JSON at position 7 (line 1 column 8)"},
-		{`{"a" 1}`, "Expected ':' after property name in JSON at position 5 (line 1 column 6)"},
-		{"[1", "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)"},
-		{`{"a":true`, "Expected ',' or '}' after property value in JSON at position 9 (line 1 column 10)"},
-		{"1e", "Exponent part is missing a number in JSON at position 2 (line 1 column 3)"},
-		{`{"a":"unterminated}`, "Unterminated string in JSON at position 19 (line 1 column 20)"},
-		{"undefined", `"undefined" is not valid JSON`},
-		{"{}x", "Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)"},
-	}
-	for _, c := range cases {
-		t.Run(c.input, func(t *testing.T) {
-			b := sandbox(t)
-			if err := os.WriteFile(b.config, []byte(c.input), 0600); err != nil {
-				t.Fatal(err)
-			}
-			equal(t, b.run("list"), result{1, "", "tap: " + b.config + " is not valid JSON: " + c.message + "\n"})
-			r := b.run("call", "fixture.echo", "--args", c.input)
-			equal(t, r.status, 2)
-			contains(t, r.stderr, "tap: --args is not valid JSON: "+c.message+"\n")
-		})
-	}
-}
-
-// TestCLISearchLimit pins that --limit caps the matches and refuses what is not a count.
-func TestCLISearchLimit(t *testing.T) {
+// TestBrokenJSON pins that broken JSON is located, in the config and in arguments, without
+// repeating what may be a credential.
+func TestBrokenJSON(t *testing.T) {
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition()}})
-	r := decode(t, output(t, b.run("search", "fixture", "--limit", "2", "--json"))).(map[string]any)
-	equal(t, r["total"], float64(3))
-	equal(t, len(r["matches"].([]any)), 2)
-	for _, limit := range []string{"0", "-1", "nonsense", "1.5"} {
-		refused := b.run("search", "fixture", "--limit", limit)
-		equal(t, refused.status, 2)
-		contains(t, refused.stderr, "--limit takes a whole number of at least 1")
+	if err := os.WriteFile(b.config, []byte("{\"servers\": {\n  \"token\": secret}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, b.run("list"), result{1, "", "tap: " + b.config + " is not valid JSON: line 2, column 12: invalid character 's' looking for beginning of value\n"})
+	r := b.run("call", "fixture.echo", "--args", "{1")
+	equal(t, r.status, 2)
+	contains(t, r.stderr, "tap: --args is not valid JSON: line 1, column 2: ")
+}
+
+// TestCLISearch pins what a person sees of a search.
+func TestCLISearch(t *testing.T) {
+	b := sandbox(t)
+	b.servers(map[string]any{"fixture": definition()})
+	equal(t, output(t, b.run("search", "structured", "tool", "--limit", "1")), "fixture.data\n  Return structured data.\n(1 more; use other words or a higher --limit)")
+	for _, limit := range []string{"-1", "26", "nonsense"} {
+		equal(t, b.run("search", "fixture", "--limit", limit).status, 2)
 	}
 }
 
-// TestCLIConfig pins tap config: a set value is kept and used by the next command, a value
-// the setting does not take is refused without changing anything, and a server's own value
-// wins over the general one.
+// TestCLIConfig pins tap config: a set value is kept, one the setting does not take is refused
+// without changing anything, and the settings of tap 1 that are gone do not stop it.
 func TestCLIConfig(t *testing.T) {
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition()}})
-	equal(t, output(t, b.run("config", "set", "searchLimit", "1")), "searchLimit is now 1")
-	r := decode(t, output(t, b.run("search", "fixture", "--json"))).(map[string]any)
-	equal(t, len(r["matches"].([]any)), 1)
-	refused := b.run("config", "set", "searchLimit", "100")
+	b.write(map[string]any{"servers": map[string]any{"fixture": map[string]any{"command": []string{"x"}, "start": "start", "policy": map[string]any{"referenceTo": []string{"y"}}}},
+		"settings": map[string]any{"references": true, "searchLimit": 5, "deadlineMs": 700}})
+	equal(t, output(t, b.run("config", "deadlineMs")), "700")
+	refused := b.run("config", "set", "deadlineMs", "soon")
 	equal(t, refused.status, 2)
-	contains(t, refused.stderr, "searchLimit takes a whole number from 1 to 25")
-	equal(t, output(t, b.run("config", "searchLimit")), "1")
-	output(t, b.run("config", "set", "start", "search"))
-	output(t, b.run("config", "set", "start", "start", "--server", "fixture"))
-	equal(t, output(t, b.run("config", "start")), "search")
-	equal(t, output(t, b.run("config", "start", "--server", "fixture")), "start")
-	settings := decode(t, output(t, b.run("config", "--json"))).(map[string]any)
-	equal(t, settings["settings"].(map[string]any)["searchLimit"], map[string]any{"value": float64(1), "from": "config"})
-	equal(t, settings["servers"], map[string]any{"fixture": map[string]any{"start": "start"}})
+	contains(t, refused.stderr, "deadlineMs takes a whole number from 1 to")
+	equal(t, b.run("config", "sett", "deadlineMs", "1").status, 2)
+	equal(t, output(t, b.run("config", "set", "callLog", "on")), "callLog is now on")
+	equal(t, output(t, b.run("config", "unset", "deadlineMs")), "deadlineMs is now 5000")
+	equal(t, b.read(), decode(t, `{"servers":{"fixture":{"command":["x"],"keepRunning":true,"policy":{}}},"settings":{"callLog":true}}`))
+	all := decode(t, output(t, b.run("config", "--json"))).(map[string]any)
+	equal(t, all["callLog"], map[string]any{"value": true, "from": "config"})
 }
 
 // TestLiteralUnicodeEscape protects JSON serialization of text containing literal escape syntax.
 func TestLiteralUnicodeEscape(t *testing.T) {
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition()}})
+	b.servers(map[string]any{"fixture": definition()})
 	r := decode(t, output(t, b.run("call", "fixture.echo", `message=\u2028`, "--json"))).(map[string]any)
 	equal(t, r["content"], []any{map[string]any{"type": "text", "text": `\u2028`}})
 }
@@ -221,18 +192,6 @@ func TestHelp(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, sandbox(t).run("help"), result{0, string(data), ""})
-}
-
-// TestDisconnectedServer reports a peer that exits during initialization as unavailable.
-func TestDisconnectedServer(t *testing.T) {
-	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition("--exit")}})
-	r := decode(t, output(t, b.run("list", "--json"))).(map[string]any)
-	row := r["integrations"].([]any)[0].(map[string]any)
-	equal(t, row["server"], "fixture")
-	equal(t, row["tools"], float64(0))
-	equal(t, row["error"], "Connection closed")
-	equal(t, row["availability"], "not_checked")
 }
 
 // TestMisuseSaysWhatToTypeInstead pins how a wrongly called command answers: the mistake,
@@ -287,13 +246,12 @@ func TestStateChangesAreSaidAndMissingOnesFail(t *testing.T) {
 	contains(t, r.stderr, `there is no server named "docs"`)
 }
 
-// TestNamedRemoteProfilesCanBeSavedSelectedAndKeptAfterOff pins the multi-target CLI flow.
 // TestListExplainsUnavailableServers pins the reasons a person reads, without the layers
 // an error passed through.
 func TestListExplainsUnavailableServers(t *testing.T) {
 	b := sandbox(t)
 	b.write(map[string]any{"servers": map[string]any{"fixture": definition(), "missing": map[string]any{"type": "stdio", "command": []string{"/nonexistent/tap-test-server"}}}})
-	equal(t, output(t, b.run("list")), "fixture  3 tools\nmissing  unavailable: its command was not found: /nonexistent/tap-test-server")
+	equal(t, output(t, b.run("list")), "fixture  3 tools  data, echo, fail\nmissing  unavailable: its command was not found: /nonexistent/tap-test-server")
 }
 
 // TestImport pins that an agent's servers are added once, what is left behind is explained,
@@ -321,4 +279,27 @@ func TestImport(t *testing.T) {
 	output(t, b.run("add", "docs", "https://other.example.invalid/mcp"))
 	contains(t, output(t, b.run("import", source)), "skipped docs: tap has another server by that name; --force replaces it")
 	contains(t, output(t, b.run("import", source, "--force")), "added docs (http)")
+}
+
+// TestImportUsesTheAgentsOwnHome pins that the variables agents keep their configs by are followed.
+func TestImportUsesTheAgentsOwnHome(t *testing.T) {
+	b := sandbox(t)
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[mcp_servers.\"my db\"]\ncommand = \"db\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b.env = []string{"CODEX_HOME=" + home}
+	contains(t, output(t, b.run("import", "codex", "--dry-run")), "would add my-db (stdio), renamed from my db")
+}
+
+// TestBrokenRemoteLeavesLocalUsable pins that a selected remote tap cannot use stops the
+// commands meant for it, instead of having them act here, and no others.
+func TestBrokenRemoteLeavesLocalUsable(t *testing.T) {
+	b := sandbox(t)
+	b.write(map[string]any{"servers": map[string]any{"files": definition()}, "remotes": map[string]any{"work": map[string]any{"url": "https://example.invalid/mcp"}}, "selectedRemote": "work"})
+	contains(t, b.run("list").stderr, "the remote work cannot be used")
+	equal(t, b.run("remove", "files").status, 1)
+	equal(t, output(t, b.run("remove", "files", "--local")), "removed files")
+	equal(t, output(t, b.run("remote", "off")), "using this machine's own servers")
+	equal(t, b.run("list").status, 0)
 }

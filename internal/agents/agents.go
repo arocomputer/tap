@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -53,6 +54,8 @@ func (c *Config) Has(name string) bool {
 type Place struct {
 	// ID is what a person types to pick the agent: claude, codex, opencode, cursor or vscode.
 	ID, Agent, Path string
+	// User is set for the file the agent's own command writes, as opposed to a project's.
+	User bool
 }
 
 // Places lists the files tap knows to look in, for a home directory and a working directory.
@@ -70,15 +73,15 @@ func Places(home, cwd string) []Place {
 		openCodeHome = value
 	}
 	return []Place{
-		{"claude", "Claude Code", filepath.Join(claudeHome, ".claude.json")},
-		{"claude", "Claude Code", filepath.Join(cwd, ".mcp.json")},
-		{"codex", "Codex", filepath.Join(codexHome, "config.toml")},
-		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.jsonc")},
-		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.json")},
-		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.jsonc")},
-		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.json")},
-		{"cursor", "Cursor", filepath.Join(home, ".cursor", "mcp.json")},
-		{"vscode", "VS Code", filepath.Join(cwd, ".vscode", "mcp.json")},
+		{"claude", "Claude Code", filepath.Join(claudeHome, ".claude.json"), true},
+		{"claude", "Claude Code", filepath.Join(cwd, ".mcp.json"), false},
+		{"codex", "Codex", filepath.Join(codexHome, "config.toml"), true},
+		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.jsonc"), true},
+		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.json"), true},
+		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.jsonc"), false},
+		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.json"), false},
+		{"cursor", "Cursor", filepath.Join(home, ".cursor", "mcp.json"), true},
+		{"vscode", "VS Code", filepath.Join(cwd, ".vscode", "mcp.json"), false},
 	}
 }
 
@@ -144,12 +147,12 @@ func isServerTable(table wire.Object) bool {
 // env and environment, and headers and http_headers, are the same thing under two names.
 func (c *Config) take(name string, entry wire.Object) {
 	skip := func(why string) { c.Skipped = append(c.Skipped, Skipped{name, why}) }
-	text := func(key string) string { s, _ := entry.Get(key).(string); return s }
+	field := func(key string) string { s, _ := entry.Get(key).(string); return s }
 	list := func(key string) []any {
 		out := []any{}
 		list, _ := entry.Get(key).([]any)
 		for _, v := range list {
-			out = append(out, wire.String(v))
+			out = append(out, text(v))
 		}
 		return out
 	}
@@ -158,7 +161,7 @@ func (c *Config) take(name string, entry wire.Object) {
 			if o, ok := entry.Get(key).(wire.Object); ok && len(o) > 0 {
 				out := wire.Object{}
 				for _, f := range o {
-					out.Set(f.Name, wire.String(f.Value))
+					out.Set(f.Name, text(f.Value))
 				}
 				return out
 			}
@@ -171,12 +174,12 @@ func (c *Config) take(name string, entry wire.Object) {
 	}
 	var def wire.Object
 	command := list("command")
-	if s := text("command"); s != "" {
+	if s := field("command"); s != "" {
 		command = append([]any{s}, list("args")...)
 	}
 	switch {
 	case len(command) > 0:
-		if filepath.Base(wire.String(command[0])) == "tap" {
+		if filepath.Base(text(command[0])) == "tap" {
 			skip("it is tap itself")
 			return
 		}
@@ -184,15 +187,15 @@ func (c *Config) take(name string, entry wire.Object) {
 		if env := object("env", "environment"); env != nil {
 			def.Set("env", env)
 		}
-		if cwd := text("cwd"); cwd != "" {
+		if cwd := field("cwd"); cwd != "" {
 			def.Set("cwd", cwd)
 		}
-	case text("url") != "":
-		if kind := text("type"); kind == "sse" || kind == "websocket" || kind == "ws" {
+	case field("url") != "":
+		if kind := field("type"); kind == "sse" || kind == "websocket" || kind == "ws" {
 			skip("it uses the " + kind + " transport, and tap speaks Streamable HTTP")
 			return
 		}
-		def = wire.Object{{Name: "type", Value: "http"}, {Name: "url", Value: text("url")}}
+		def = wire.Object{{Name: "type", Value: "http"}, {Name: "url", Value: field("url")}}
 		headers := object("headers", "http_headers")
 		// Codex names environment variables whose values become headers.
 		if named, ok := entry.Get("env_http_headers").(wire.Object); ok {
@@ -200,13 +203,13 @@ func (c *Config) take(name string, entry wire.Object) {
 				headers = wire.Object{}
 			}
 			for _, f := range named {
-				headers.Set(f.Name, "${"+wire.String(f.Value)+"}")
+				headers.Set(f.Name, "${"+text(f.Value)+"}")
 			}
 		}
 		if headers != nil {
 			def.Set("headers", headers)
 		}
-		if token := text("bearer_token_env_var"); token != "" {
+		if token := field("bearer_token_env_var"); token != "" {
 			def.Set("bearerTokenEnv", token)
 		}
 	default:
@@ -214,12 +217,22 @@ func (c *Config) take(name string, entry wire.Object) {
 		return
 	}
 	server := Server{Name: name, Def: def}
-	// Tool ids are server.tool, so a server's name cannot hold a dot.
-	if strings.Contains(name, ".") {
-		server.Name = strings.ReplaceAll(name, ".", "-")
-		server.Note = "renamed from " + name + ", since a name cannot hold a dot"
+	// Agents take names that tap does not: its tool ids are server.tool.
+	if fit := unfit.ReplaceAllString(name, "-"); fit != name {
+		server.Name = fit
+		server.Note = "renamed from " + name
 	}
 	c.Servers = append(c.Servers, server)
+}
+
+var unfit = regexp.MustCompile("[^\\pL\\pN_-]+")
+
+// text writes a plain value as a config would spell it.
+func text(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
 }
 
 // codex reads the mcp_servers tables of Codex's TOML config, in the file's order.

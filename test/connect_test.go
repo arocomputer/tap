@@ -143,8 +143,7 @@ func TestConnect(t *testing.T) {
 		c.stub(t, "claude", "permission denied writing config", 1)
 		r := c.run("connect", "claude")
 		equal(t, r.status, 1)
-		equal(t, r.stdout, "")
-		contains(t, r.stderr, "claude could not add tap: permission denied writing config")
+		contains(t, r.stdout, "claude  could not add tap: permission denied writing config")
 	})
 
 	t.Run("places follow each agent's own environment", func(t *testing.T) {

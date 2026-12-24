@@ -9,7 +9,6 @@ import (
 // BenchmarkDiscoveryCall measures the public stdio path, including both MCP hops.
 // Cold sessions start tap and its backend; warm sessions reuse both connections.
 func BenchmarkDiscoveryCall(b *testing.B) {
-	b.Setenv("TAP_REFERENCES", "off")
 	for _, cold := range []bool{true, false} {
 		name := "warm"
 		if cold {
@@ -27,13 +26,13 @@ func BenchmarkDiscoveryCall(b *testing.B) {
 				}
 			})
 			exercise := func(message string) {
-				matches := h.search(map[string]any{"server": "fixture", "query": "echo"})["matches"].([]any)
+				matches := h.search(map[string]any{"server": "fixture", "query": "echo"})["tools"].([]any)
 				if len(matches) == 0 {
 					b.Fatal("echo was not discovered")
 				}
 				id := matches[0].(map[string]any)["id"]
 				equal(b, id, "fixture.echo")
-				r := h.request("tools/call", map[string]any{"name": "plugin_call", "arguments": map[string]any{
+				r := h.request("tools/call", map[string]any{"name": "call", "arguments": map[string]any{
 					"tool": id, "arguments": map[string]any{"message": message},
 				}})
 				if r["isError"] == true {

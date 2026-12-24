@@ -18,10 +18,9 @@ import (
 )
 
 // commandTransport gates complete downstream lines before the SDK decodes JSON.
-// The SDK owns JSON-RPC dispatch and request cancellation; wire.Transport captures responses.
+// The SDK owns JSON-RPC dispatch and request cancellation.
 type commandTransport struct {
 	command *exec.Cmd
-	name    string
 }
 
 // Connect preserves spawn diagnostics and closes pipes on every failed setup path.
@@ -44,10 +43,10 @@ func (t *commandTransport) Connect(ctx context.Context) (mcp.Connection, error) 
 		stdout.Close()
 		stdin.Close()
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("spawn %s ENOENT", t.name)
+			return nil, fmt.Errorf("its command was not found: %s", t.command.Args[0])
 		}
 		if os.IsPermission(err) {
-			return nil, fmt.Errorf("spawn %s EACCES", t.name)
+			return nil, fmt.Errorf("its command is not executable: %s", t.command.Args[0])
 		}
 		return nil, err
 	}

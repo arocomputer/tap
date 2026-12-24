@@ -18,14 +18,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/arocomputer/tap/internal/files"
 	"github.com/arocomputer/tap/internal/wire"
 	sdk "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,19 +71,9 @@ func Path(configPath string) string { return configPath + ".auth.json" }
 // that is not a regular file, is refused: it holds tokens.
 func read(path string) (*store, error) {
 	s := &store{Version: 1, Servers: map[string]*grant{}}
-	st, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cannot read %s", path)
-	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("%s holds sign-in tokens and must be a file only you can read: run \"chmod 600 %s\"", path, path)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read %s", path)
+	b, err := files.ReadPrivate(path)
+	if err != nil || b == nil {
+		return s, err
 	}
 	if err = json.Unmarshal(b, s); err != nil || s.Version != 1 {
 		return nil, fmt.Errorf("%s is not a sign-in file tap wrote; remove it and run \"tap auth\" again", path)
@@ -104,44 +92,20 @@ func read(path string) (*store, error) {
 // update changes the store under a lock shared by every tap process, and replaces the file
 // atomically with owner-only permissions.
 func update(path string, change func(*store) error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	s, err := read(path)
-	if err != nil {
-		return err
-	}
-	if err = change(s); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".tap-auth-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	if _, err = temp.Write(append(b, '\n')); err == nil {
-		err = temp.Sync()
-	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(temp.Name(), path)
+	return files.Locked(path, func() error {
+		s, err := read(path)
+		if err != nil {
+			return err
+		}
+		if err = change(s); err != nil {
+			return err
+		}
+		b, err := json.MarshalIndent(s, "", "  ")
+		if err != nil {
+			return err
+		}
+		return files.Replace(path, append(b, '\n'))
+	})
 }
 
 // Has reports whether a sign-in is saved for the server at this endpoint.
