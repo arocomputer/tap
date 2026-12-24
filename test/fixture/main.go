@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fschrhunt/tap/internal/wire"
+	"github.com/arocomputer/tap/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

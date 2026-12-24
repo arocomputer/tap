@@ -37,7 +37,7 @@ or modify a personal server config for tests.
 - `test/testdata/`: the CLI help snapshot.
 - `docs/`: user docs with examples; update them with any user-visible change.
 - `install.sh`: the checksum-verified installer. The Homebrew formula lives in
-  fschrhunt/homebrew-tap; the release workflow writes it with `.github/release/formula.sh`.
+  arocomputer/homebrew-tap; the release workflow writes it with `.github/release/formula.sh`.
 - `.github/release/`: `release.sh` (review the notes, then dispatch Actions after CI passes),
   `changelog.sh` (the release commit's notes; never edit `CHANGELOG.md` by hand),
   `package.sh` (build archives), and the formula generator, PR helper and offline tests.

@@ -1,7 +1,7 @@
 name: Release
 
 # A release tag vX.Y.Z releases tap: the same checks as CI, archives for macOS and Linux with
-# checksums and build provenance, notes from CHANGELOG.md, the formula in fschrhunt/homebrew-tap, and a
+# checksums and build provenance, notes from CHANGELOG.md, the formula in arocomputer/homebrew-tap, and a
 # real install of the release on both systems. .github/release/release.sh asks Actions to make the tag.#
 # CHANGELOG.md is an output. .github/release/release.sh starts this with
 # reviewed notes; the tag job adds them to CHANGELOG.md in a release commit on
@@ -116,7 +116,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           TAP_PACKAGE_DIR: dist
         run: ./x package-check
-      # Proves each archive was built here, from this tag: gh attestation verify FILE -R fschrhunt/tap
+      # Proves each archive was built here, from this tag: gh attestation verify FILE -R arocomputer/tap
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
@@ -139,7 +139,7 @@ jobs:
           test -s notes.md
           gh release create "$TAG" dist/*.tar.gz dist/checksums.txt tap.release tap.release.sig tap.update --verify-tag --title "$TAG" --notes-file notes.md
 
-  # Puts the release's formula in fschrhunt/homebrew-tap once it's published.
+  # Puts the release's formula in arocomputer/homebrew-tap once it's published.
   formula:
     needs: release
     runs-on: ubuntu-latest
@@ -164,13 +164,13 @@ jobs:
           git merge-base --is-ancestor "refs/tags/$TAG^{commit}^" origin/main
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -O "$RUNNER_TEMP/checksums.txt"
           .github/release/formula.sh "$TAG" "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tap.rb"
-      # Commits it to Formula/tap.rb in fschrhunt/homebrew-tap while this is the latest
+      # Commits it to Formula/tap.rb in arocomputer/homebrew-tap while this is the latest
       # stable release, so `brew upgrade` brings it.
       - uses: arocomputer/actions/release/formula@89588913026e6299859454010882bc015e1de012 # release/formula/v1.0.0
         with:
           tag: ${{ github.ref_name }}
           formula: ${{ runner.temp }}/tap.rb
-          tap: fschrhunt/homebrew-tap
+          tap: arocomputer/homebrew-tap
           name: tap
           token: ${{ secrets.RELEASE_TOKEN }}
 

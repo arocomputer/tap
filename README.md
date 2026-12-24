@@ -6,7 +6,7 @@
   </picture>
 </p>
 <p align="center">Less noise. Better agents.</p>
-<p align="center"><a href="https://github.com/fschrhunt/tap/actions/workflows/ci.yml"><img src="https://github.com/fschrhunt/tap/actions/workflows/ci.yml/badge.svg" alt="CI"></a></p>
+<p align="center"><a href="https://github.com/arocomputer/tap/actions/workflows/ci.yml"><img src="https://github.com/arocomputer/tap/actions/workflows/ci.yml/badge.svg" alt="CI"></a></p>
 
 ---
 
@@ -26,31 +26,31 @@ One binary for macOS or Linux; tap itself needs no Node runtime. The script down
 release for your machine and checks it against the release's checksums:
 
 ```sh
-curl -fsSL https://get.fschrhunt.com/tap/install.sh | sh
+curl -fsSL https://get.aro.computer/tap/install.sh | sh
 ```
 
 To keep tap current with [update](https://github.com/arocomputer/update), add its `.update` file:
 
 ```sh
-curl -fsSL https://get.fschrhunt.com/tap/tap.update -o ~/.config/update/tap.update
+curl -fsSL https://get.aro.computer/tap/tap.update -o ~/.config/update/tap.update
 ```
 
 With Homebrew:
 
 ```sh
-brew install fschrhunt/tap/tap
+brew install arocomputer/tap/tap
 ```
 
 With Go 1.26 or newer:
 
 ```sh
-go install github.com/fschrhunt/tap/cmd/tap@latest
+go install github.com/arocomputer/tap/cmd/tap@latest
 ```
 
 Or build from source with Go 1.26 or newer:
 
 ```sh
-git clone https://github.com/fschrhunt/tap.git
+git clone https://github.com/arocomputer/tap.git
 cd tap
 go build -o tap ./cmd/tap
 mkdir -p ~/.local/bin
