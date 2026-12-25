@@ -249,7 +249,7 @@ func Run(ctx context.Context, path, version string, also Also) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	defer srv.Close()
 	failed := make(chan error, 2)
-	go func() { failed <- srv.Serve(listener) }()
+	go func() { failed <- srv.Serve(own{listener}) }()
 	if also != nil {
 		go func() { failed <- also(ctx, e) }()
 	}
@@ -258,6 +258,31 @@ func Run(ctx context.Context, path, version string, also Also) error {
 		return nil
 	case err = <-failed:
 		return err
+	}
+}
+
+// own takes connections from this user alone. The socket's directory keeps others out already;
+// this holds even if its permissions are changed.
+type own struct{ net.Listener }
+
+func (l own) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		uid := -1
+		if raw, err := conn.(*net.UnixConn).SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) {
+				if id, err := peer(int(fd)); err == nil {
+					uid = id
+				}
+			})
+		}
+		if uid == os.Getuid() {
+			return conn, nil
+		}
+		conn.Close()
 	}
 }
 
