@@ -8,20 +8,24 @@ import (
 	"testing"
 )
 
-// daemonBox is a box whose agents share a daemon, which ends with the test.
-func daemonBox(t *testing.T) *box {
+// runDir is a directory for sockets. They need a short path, which a test's own directory is
+// not on macOS.
+func runDir(t *testing.T) string {
 	t.Helper()
-	b := sandbox(t)
-	// Sockets need a short path, which a test's own directory may not be.
 	run, err := os.MkdirTemp("/tmp", "tap-run-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.env = []string{"TAP_DAEMON=on", "XDG_RUNTIME_DIR=" + run}
-	t.Cleanup(func() {
-		b.run("daemon", "stop")
-		os.RemoveAll(run)
-	})
+	t.Cleanup(func() { os.RemoveAll(run) })
+	return run
+}
+
+// daemonBox is a box whose agents share a daemon, which ends with the test.
+func daemonBox(t *testing.T) *box {
+	t.Helper()
+	b := sandbox(t)
+	b.env = []string{"TAP_DAEMON=on", "XDG_RUNTIME_DIR=" + runDir(t)}
+	t.Cleanup(func() { b.run("daemon", "stop") })
 	return b
 }
 
@@ -84,7 +88,7 @@ func TestAgentsSurviveTheDaemon(t *testing.T) {
 // TestWithoutDaemon pins that tap works in its own process where a daemon cannot run.
 func TestWithoutDaemon(t *testing.T) {
 	b := sandbox(t)
-	run := t.TempDir()
+	run := runDir(t)
 	if err := os.Mkdir(filepath.Join(run, "tap"), 0755); err != nil {
 		t.Fatal(err)
 	}
