@@ -19,7 +19,7 @@ import (
 	"time"
 
 	// Track implementation changes in Go's test cache; behavior is tested only via subprocesses.
-	_ "github.com/fschrhunt/tap/internal/cli"
+	_ "github.com/arocomputer/tap/internal/cli"
 )
 
 var tapBin, fixtureBin string
@@ -63,6 +63,14 @@ type box struct {
 	// env is appended to the command's environment, where a later entry wins over an earlier
 	// one: tests set HOME, PATH and the like without inheriting the caller's.
 	env []string
+	// dir is where an agent started from this box works; empty is the test's own directory.
+	dir string
+}
+
+// environment is what tap runs with. Each test is its own process tree: only the tests of the
+// daemon turn it on.
+func (b *box) environment() []string {
+	return append(append(os.Environ(), "TAP_CONFIG="+b.config, "TAP_DAEMON=off"), b.env...)
 }
 
 // sandbox creates a registry with no access to the caller's personal configuration.
@@ -77,8 +85,7 @@ func (b *box) run(args ...string) result {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tapBin, args...)
-	cmd.Env = append(os.Environ(), "TAP_CONFIG="+b.config, "TAP_DEADLINE_MS=500", "TAP_CACHE_DIR="+filepath.Join(filepath.Dir(b.config), "cache"))
-	cmd.Env = append(cmd.Env, b.env...)
+	cmd.Env = b.environment()
 	var out, errout bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errout
@@ -134,10 +141,13 @@ func contains(t testing.TB, s, part string) {
 	}
 }
 
-// write stores a test registry or intentionally malformed JSON.
-func (b *box) write(value any) {
+// write stores a config, with a short deadline unless it has settings of its own.
+func (b *box) write(root map[string]any) {
 	b.t.Helper()
-	data, err := json.Marshal(value)
+	if root["settings"] == nil {
+		root["settings"] = map[string]any{"deadlineMs": 500}
+	}
+	data, err := json.Marshal(root)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -145,6 +155,9 @@ func (b *box) write(value any) {
 		b.t.Fatal(err)
 	}
 }
+
+// servers stores a config with these servers.
+func (b *box) servers(servers map[string]any) { b.write(map[string]any{"servers": servers}) }
 
 // read decodes the config that tap wrote, including every stored key.
 func (b *box) read() any {
@@ -211,12 +224,8 @@ func startBox(t testing.TB, b *box) *harness {
 	t.Helper()
 	h := &harness{t: t, config: b.config, replies: make(chan map[string]any, 32), done: make(chan error, 1)}
 	h.cmd = exec.Command(tapBin)
-	h.cmd.Env = append(os.Environ(), "TAP_CONFIG="+h.config, "TAP_DEADLINE_MS=500", "TAP_CACHE_DIR="+filepath.Join(filepath.Dir(h.config), "cache"))
-	// Result references are off unless asked for; the harness asks, since most of what it
-	// starts tests them. TestLeanSurface sets its own value.
-	if os.Getenv("TAP_REFERENCES") == "" {
-		h.cmd.Env = append(h.cmd.Env, "TAP_REFERENCES=on")
-	}
+	h.cmd.Env = b.environment()
+	h.cmd.Dir = b.dir
 	h.cmd.Stderr = &h.stderr
 	var err error
 	h.stdin, err = h.cmd.StdinPipe()
@@ -292,24 +301,70 @@ func (h *harness) initialize() map[string]any {
 	return init
 }
 
-// search decodes tap's JSON text result and rejects tool failures.
+// tool calls one of tap's own tools.
+func (h *harness) tool(name string, args map[string]any) map[string]any {
+	h.t.Helper()
+	return h.request("tools/call", map[string]any{"name": name, "arguments": args})
+}
+
+// text is what an agent reads of a result.
+func text(r map[string]any) string {
+	return r["content"].([]any)[0].(map[string]any)["text"].(string)
+}
+
+// search decodes what search answers and rejects failures.
 func (h *harness) search(args map[string]any) map[string]any {
 	h.t.Helper()
-	if args == nil {
-		args = map[string]any{}
-	}
-	r := h.request("tools/call", map[string]any{"name": "plugin_search", "arguments": args})
+	r := h.tool("search", args)
 	if r["isError"] == true {
 		h.t.Fatalf("search failed: %v", r)
 	}
-	return decode(h.t, r["content"].([]any)[0].(map[string]any)["text"].(string)).(map[string]any)
+	return decode(h.t, text(r)).(map[string]any)
 }
 
-// call invokes a fixture tool through the public plugin_call surface.
+// ids lists the tools a search describes, in order.
+func ids(r map[string]any) []string {
+	out := []string{}
+	for _, tool := range r["tools"].([]any) {
+		out = append(out, tool.(map[string]any)["id"].(string))
+	}
+	return out
+}
+
+// call invokes a tool of the server named fixture.
 func (h *harness) call(tool string, args map[string]any) map[string]any {
 	h.t.Helper()
 	if args == nil {
 		args = map[string]any{}
 	}
-	return h.request("tools/call", map[string]any{"name": "plugin_call", "arguments": map[string]any{"tool": "fixture." + tool, "arguments": args}})
+	return h.tool("call", map[string]any{"tool": "fixture." + tool, "arguments": args})
+}
+
+// refused asserts one of tap's own failures, by its code in the text and in the metadata.
+func refused(t testing.TB, r map[string]any, code string) string {
+	t.Helper()
+	equal(t, r["isError"], true)
+	equal(t, r["_meta"].(map[string]any)["tap"].(map[string]any)["code"], code)
+	contains(t, text(r), code+": ")
+	return text(r)
+}
+
+// requests counts what a fixture with --trace was asked.
+func requests(t testing.TB, trace, method string) int {
+	t.Helper()
+	b, err := os.ReadFile(trace)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), method+"\n")
+}
+
+// eventually waits for something that happens in the background.
+func eventually(t testing.TB, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never happened: " + what)
+		}
+	}
 }

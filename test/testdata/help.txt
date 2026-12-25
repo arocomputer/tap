@@ -14,23 +14,26 @@ Examples
   tap call files.read_text_file path="$HOME/notes/todo.md"
 
 Servers
-  connect  point your coding agents at tap
-  import   bring over the servers your agents already have
-  add      add a server
-  remove   remove a server
-  list     show the servers and how many tools each has
-  refresh  ask one or all servers for their tools again
-  auth     sign in to a server
+  connect   point your coding agents at tap
+  import    bring over the servers your agents already have
+  add       add a server
+  remove    remove a server
+  list      check the servers: their tools, purpose and problems
+  describe  say what a server is for, in your words
+  auth      sign in to a server
 
 Tools
   search   preview the tool search your agent gets
   inspect  print one tool's whole contract
   call     call a tool
+  pin      give agents a tool directly, beside search and call
+  unpin    leave a tool to search and call again
 
 More than one machine
-  remote  share one set of servers between machines
+  remote  use one machine's servers from others
 
 Other
+  daemon   show or stop the process agents share
   config   show or change tap's settings
   path     print the config file tap reads
   version  print the version
@@ -39,14 +42,14 @@ Other
 Flags
   -h, --help     show help for tap or for a command
       --version  print the version
-      --json     print JSON instead of text (import, list, refresh, search, call, config)
+      --json     print JSON instead of text (import, list, search, call, daemon, config)
       --local    use this machine's servers while a remote is selected
 
 Environment
   TAP_CONFIG  the config file (default ~/.tap/servers.json)
+  TAP_DAEMON  off to run servers in each agent's own tap
   NO_COLOR    set to print help without bold headings
-  Some settings have variables of their own; see "tap help config".
 
 Run "tap help COMMAND" for a command's examples and flags.
-Docs:   https://github.com/fschrhunt/tap/tree/main/docs
-Issues: https://github.com/fschrhunt/tap/issues
+Docs:   https://github.com/arocomputer/tap/tree/main/docs
+Issues: https://github.com/arocomputer/tap/issues

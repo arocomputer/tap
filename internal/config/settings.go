@@ -1,53 +1,51 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strconv"
 
-	"github.com/fschrhunt/tap/internal/wire"
+	"github.com/arocomputer/tap/internal/wire"
 )
 
-// Setting is one choice a person may make about how tap behaves. It is kept under its Name in
-// the config's settings block, and PerServer ones also in a server's own definition, where
-// they win over the block. Env, when set, names the environment variable that wins over both.
+const maxIdleMs = 86400000
+
+// Settings are the choices a person may make about how tap itself behaves.
+type Settings struct {
+	DeadlineMs     int
+	IdleTimeoutMs  int
+	SearchMaxBytes int
+	CallLog        bool
+	Daemon         bool
+}
+
+// Setting describes one of them: its name in the config, its default, and what it takes.
 type Setting struct {
-	Name, About, Default, Env string
-	PerServer                 bool
-	// value turns text, as typed or as an environment variable holds it, into the value
-	// kept in the config, refusing anything outside the setting's range.
-	value func(string) (any, error)
+	Name, About, Default string
+	// Env names an environment variable that wins over the config, or is empty.
+	Env   string
+	parse func(string) (any, error)
+	apply func(*Settings, any)
 }
 
-// Settings lists every setting, in the order tap shows them.
-var Settings = []Setting{
-	{Name: "start", About: "when tap starts a server: call, search or start", Default: "call", PerServer: true, value: choice("call", "search", "start")},
-	{Name: "references", About: "let an agent keep large results as references: on or off", Default: "off", Env: "TAP_REFERENCES", value: toggle},
-	{Name: "searchLimit", About: "how many tools a search returns unless asked for more (1 to 25)", Default: "8", value: whole(1, 25)},
-	{Name: "searchMaxBytes", About: "how much a search may return unless asked for more (1024 to 16777216)", Default: "32768", value: whole(1024, 16777216)},
-	{Name: "deadlineMs", About: "how long a server may take to connect and list its tools", Default: "5000", Env: "TAP_DEADLINE_MS", value: whole(1, 2147483647)},
-	{Name: "idleTimeoutMs", About: "how long an unused server keeps running", Default: "300000", Env: "TAP_IDLE_TTL_MS", PerServer: true, value: whole(0, 86400000)},
-	{Name: "retryAfterMs", About: "how long tap waits before trying a failed server again", Default: "5000", Env: "TAP_FAIL_TTL_MS", value: whole(0, 86400000)},
+// List holds every setting, in the order tap shows them.
+var List = []Setting{
+	{Name: "deadlineMs", Default: "5000", About: "how long an agent waits for a server to connect and list its tools",
+		parse: whole(1, 1<<31-1), apply: func(s *Settings, v any) { s.DeadlineMs = v.(int) }},
+	{Name: "idleTimeoutMs", Default: "300000", About: "how long a server nobody uses keeps running",
+		parse: whole(0, maxIdleMs), apply: func(s *Settings, v any) { s.IdleTimeoutMs = v.(int) }},
+	{Name: "searchMaxBytes", Default: "8192", About: "how large a search result may be",
+		parse: whole(1024, 16<<20), apply: func(s *Settings, v any) { s.SearchMaxBytes = v.(int) }},
+	{Name: "callLog", Default: "off", About: "keep a log of which tools were called, without their arguments",
+		parse: toggle, apply: func(s *Settings, v any) { s.CallLog = v.(bool) }},
+	{Name: "daemon", Default: "on", Env: "TAP_DAEMON", About: "share servers between agents through one background process",
+		parse: toggle, apply: func(s *Settings, v any) { s.Daemon = v.(bool) }},
 }
 
-// Starts are the values of the start setting, from laziest to most eager.
-const (
-	StartOnCall   = "call"   // only a call starts the server, once tap knows its tools
-	StartOnSearch = "search" // a search starts it too, to check its tools again
-	StartWithTap  = "start"  // it starts with tap and keeps running
-)
-
-// Values are the settings a tap process runs with.
-type Values struct {
-	Start                                   string
-	References                              bool
-	SearchLimit, SearchMaxBytes             int
-	DeadlineMs, IdleTimeoutMs, RetryAfterMs int
-}
-
-// Value is one setting as it stands: what it is, as text, and where it came from: "default",
-// "config" or the environment variable's name.
+// Value is a setting as it stands: its text, and where that came from: "default", "config" or
+// the environment variable's name.
 type Value struct {
 	Setting
 	Text, From string
@@ -55,232 +53,111 @@ type Value struct {
 
 // Find returns the setting with this name.
 func Find(name string) (Setting, bool) {
-	i := slices.IndexFunc(Settings, func(s Setting) bool { return s.Name == name })
+	i := slices.IndexFunc(List, func(s Setting) bool { return s.Name == name })
 	if i < 0 {
 		return Setting{}, false
 	}
-	return Settings[i], true
+	return List[i], true
 }
 
-// Parse turns text into the value the setting keeps, or says what it takes.
-func (s Setting) Parse(text string) (any, error) { return s.value(text) }
+// Parse turns what a person typed into the value kept in the config, or says what is taken.
+func (s Setting) Parse(text string) (any, error) { return s.parse(text) }
 
-// Current reads every setting: its default, then the config's settings block, then its
-// environment variable. A variable whose value the setting does not take is ignored.
-func Current(path string) ([]Value, error) {
-	root, err := loadRoot(path)
+// Values lists every setting as it stands for this process.
+func Values(path string) ([]Value, error) {
+	root, err := load(path)
 	if err != nil {
 		return nil, err
 	}
-	return current(root), nil
+	return values(root.Get("settings"))
 }
 
-func current(root wire.Object) []Value {
-	block, _ := root.Get("settings").(wire.Object)
-	out := make([]Value, len(Settings))
-	for i, s := range Settings {
+func values(block any) ([]Value, error) {
+	kept, ok := block.(wire.Object)
+	if block != nil && !ok {
+		return nil, errors.New("config settings must be an object")
+	}
+	for _, f := range kept {
+		if _, ok := Find(f.Name); !ok {
+			return nil, fmt.Errorf("config has no setting %q", f.Name)
+		}
+	}
+	out := make([]Value, len(List))
+	for i, s := range List {
 		out[i] = Value{s, s.Default, "default"}
-		if block.Has(s.Name) {
-			out[i].Text, out[i].From = text(block.Get(s.Name)), "config"
-		}
-		if v, ok := os.LookupEnv(s.Env); ok && s.Env != "" {
-			if parsed, err := s.value(v); err == nil {
-				out[i].Text, out[i].From = text(parsed), s.Env
+		if kept.Has(s.Name) {
+			text := fmt.Sprint(kept.Get(s.Name))
+			parsed, err := s.parse(text)
+			// A number or a toggle kept as a string is refused rather than guessed at.
+			if _, quoted := kept.Get(s.Name).(string); err != nil || quoted {
+				_, takes := s.parse("")
+				return nil, fmt.Errorf("config setting %s takes %w", s.Name, takes)
 			}
+			out[i].Text, out[i].From = show(parsed), "config"
 		}
-	}
-	return out
-}
-
-// LoadValues reads the values a tap process runs with. A config that cannot be read gives
-// the defaults and the environment, since whatever reads it next reports why.
-func LoadValues(path string) Values {
-	root, err := loadRoot(path)
-	if err != nil {
-		root = wire.Object{}
-	}
-	got := map[string]any{}
-	for _, v := range current(root) {
-		got[v.Name], _ = v.value(v.Text)
-	}
-	return Values{
-		Start:          got["start"].(string),
-		References:     got["references"].(bool),
-		SearchLimit:    int(got["searchLimit"].(float64)),
-		SearchMaxBytes: int(got["searchMaxBytes"].(float64)),
-		DeadlineMs:     int(got["deadlineMs"].(float64)),
-		IdleTimeoutMs:  int(got["idleTimeoutMs"].(float64)),
-		RetryAfterMs:   int(got["retryAfterMs"].(float64)),
-	}
-}
-
-// Own is a setting a server has of its own.
-type Own struct{ Server, Name, Text string }
-
-// Owned lists the settings servers have of their own, in the config's order.
-func Owned(path string) ([]Own, error) {
-	servers, err := Load(path)
-	if err != nil {
-		return nil, err
-	}
-	out := []Own{}
-	for _, f := range servers {
-		def := f.Value.(wire.Object)
-		for _, s := range Settings {
-			if s.PerServer && def.Has(s.Name) {
-				out = append(out, Own{f.Name, s.Name, text(def.Get(s.Name))})
-			}
+		if parsed, err := s.parse(os.Getenv(s.Env)); s.Env != "" && err == nil {
+			out[i].Text, out[i].From = show(parsed), s.Env
 		}
 	}
 	return out, nil
 }
 
-// Set keeps a value for a setting: in the settings block, or in one server's definition. A
-// nil value removes it, so the default or the block applies again.
-func Set(path, server, name string, value any) error {
-	s, ok := Find(name)
-	if !ok {
-		return fmt.Errorf("there is no setting %q", name)
+func parseSettings(block any) (Settings, error) {
+	var s Settings
+	list, err := values(block)
+	if err != nil {
+		return s, err
 	}
-	if server != "" && !s.PerServer {
-		return fmt.Errorf("%s applies to every server and cannot be set for one", name)
+	for _, v := range list {
+		parsed, _ := v.parse(v.Text)
+		v.apply(&s, parsed)
 	}
+	return s, nil
+}
+
+// Set keeps a setting's value; nil removes it, which brings back the default.
+func Set(path, name string, value any) error {
 	return edit(path, func(root *wire.Object) error {
-		var holder wire.Object
-		if server == "" {
-			holder, _ = root.Get("settings").(wire.Object)
-		} else {
-			servers := root.Get("servers").(wire.Object)
-			def, ok := servers.Get(server).(wire.Object)
-			if !ok {
-				return fmt.Errorf("there is no server named %q", server)
-			}
-			if name == "idleTimeoutMs" {
-				if value != nil {
-					n, ok := value.(float64)
-					typ, _ := def.Get("type").(string)
-					stdio := typ == "stdio" || (typ == "" && def.Get("url") == nil)
-					if !ok || n < 1 || n > 86400000 || n != float64(int(n)) || !stdio {
-						return fmt.Errorf("idleTimeoutMs must be an integer 1..86400000 for a stdio server")
-					}
-				}
-			}
-			holder = def
-		}
+		block, _ := root.Get("settings").(wire.Object)
 		if value == nil {
-			holder.Delete(name)
+			block.Delete(name)
 		} else {
-			holder.Set(name, value)
+			block.Set(name, value)
 		}
-		if server == "" {
-			if len(holder) == 0 {
-				root.Delete("settings")
-			} else {
-				root.Set("settings", holder)
-			}
-			return nil
+		if len(block) == 0 {
+			root.Delete("settings")
+		} else {
+			root.Set("settings", block)
 		}
-		servers := root.Get("servers").(wire.Object)
-		servers.Set(server, holder)
-		root.Set("servers", servers)
 		return nil
 	})
 }
 
-// checkSettings refuses a settings block, or a server's own setting, that tap would not take.
-func checkSettings(root wire.Object) error {
-	if root.Has("settings") {
-		block, ok := root.Get("settings").(wire.Object)
-		if !ok {
-			return fmt.Errorf("config settings must be an object")
-		}
-		for _, f := range block {
-			if err := checkSetting(f.Name, f.Value); err != nil {
-				return err
-			}
-		}
+// show writes a value as a person types it.
+func show(v any) string {
+	if on, ok := v.(bool); ok {
+		return map[bool]string{true: "on", false: "off"}[on]
 	}
-	for _, f := range root.Get("servers").(wire.Object) {
-		def := f.Value.(wire.Object)
-		if def.Has("start") {
-			if err := checkSetting("start", def.Get("start")); err != nil {
-				return fmt.Errorf("server %s: %w", f.Name, err)
-			}
-		}
-	}
-	return nil
+	return fmt.Sprint(v)
 }
 
-// checkSetting accepts a kept value only when it is what the setting makes of its own text,
-// so a number kept as a string, say, is refused rather than guessed at.
-func checkSetting(name string, v any) error {
-	s, ok := Find(name)
-	if !ok {
-		return fmt.Errorf("config has no setting %q", name)
-	}
-	parsed, err := s.value(text(v))
-	if err != nil || parsed != v {
-		return fmt.Errorf("config setting %s takes %s", name, s.takes())
-	}
-	return nil
-}
-
-// takes says what a setting accepts, for errors.
-func (s Setting) takes() string {
-	_, err := s.value("\x00")
-	return err.Error()
-}
-
-// text writes a kept value as a person types it.
-func text(v any) string {
-	if b, ok := v.(bool); ok {
-		return map[bool]string{true: "on", false: "off"}[b]
-	}
-	return wire.String(v)
-}
-
-func choice(options ...string) func(string) (any, error) {
-	return func(s string) (any, error) {
-		if slices.Contains(options, s) {
-			return s, nil
-		}
-		return nil, fmt.Errorf("%s", or(options))
-	}
-}
-
-func toggle(s string) (any, error) {
-	switch s {
-	case "on", "true", "1":
+func toggle(text string) (any, error) {
+	switch text {
+	case "on", "true":
 		return true, nil
-	case "off", "false", "0":
+	case "off", "false":
 		return false, nil
 	}
-	return nil, fmt.Errorf("on or off")
+	return nil, errors.New("on or off")
 }
 
-// whole takes a whole number from low to high, kept as JSON keeps numbers.
+// whole takes a whole number from low to high.
 func whole(low, high int) func(string) (any, error) {
-	return func(s string) (any, error) {
-		n, err := strconv.Atoi(s)
+	return func(text string) (any, error) {
+		n, err := strconv.Atoi(text)
 		if err != nil || n < low || n > high {
 			return nil, fmt.Errorf("a whole number from %d to %d", low, high)
 		}
-		return float64(n), nil
+		return n, nil
 	}
-}
-
-// or lists options as a person would say them: a, b or c.
-func or(options []string) string {
-	out := ""
-	for i, o := range options {
-		switch {
-		case i == 0:
-		case i == len(options)-1:
-			out += " or "
-		default:
-			out += ", "
-		}
-		out += o
-	}
-	return out
 }

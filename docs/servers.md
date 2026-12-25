@@ -1,13 +1,8 @@
 # Servers
 
-tap reads its servers from `~/.tap/servers.json`. Set `TAP_CONFIG` to use another file.
-
-Selecting a [remote](remote.md) switches discovery, calls and CLI server edits to
-the remote registry. Local servers remain saved; use CLI `--local` to edit them.
-Environment references and paths in a remote server definition resolve on the
-remote machine. Paired remote profiles store the URL, device ID and certificate fingerprint
-alongside `servers`; device tokens stay in an owner-only `<config path>.remote-secrets.json`
-sidecar, never in the shared config.
+tap keeps its servers in `~/.tap/servers.json`. Set `TAP_CONFIG` to use another file. With a
+[remote](remote.md) selected, the commands on this page change that machine's servers, and paths
+and variables are that machine's; add `--local` to work with this one's.
 
 ## Bringing over an agent's servers
 
@@ -35,11 +30,12 @@ With no argument it reads every place it knows:
 | Claude Code (`claude`) | `~/.claude.json`, with the servers of the project you are in, and `./.mcp.json` |
 | Codex (`codex`) | `~/.codex/config.toml` |
 | OpenCode (`opencode`) | `~/.config/opencode/opencode.json` or `.jsonc`, and `./opencode.json` or `.jsonc` |
+| Copilot (`copilot`) | `~/.copilot/mcp-config.json` |
 | Cursor (`cursor`) | `~/.cursor/mcp.json` |
-| VS Code (`vscode`) | `./.vscode/mcp.json` |
+| VS Code (`vscode`) | your user profile's `mcp.json`, and `./.vscode/mcp.json` |
 
-For Claude Code, Codex and OpenCode, the home-level paths follow `CLAUDE_CONFIG_DIR`,
-`CODEX_HOME` and `XDG_CONFIG_HOME` when set, matching those agents' config locations.
+The home-level paths follow `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` and
+`XDG_CONFIG_HOME` when set, as the agents themselves do.
 
 Name one or more agents to read only those, or give the path of any config file with an
 `mcpServers`, `servers` or `mcp` table: `tap import codex`, `tap import ./team/mcp.json`.
@@ -64,96 +60,126 @@ leave tap there (see [Install](install.md#connect-your-agent)), so the agent loa
 
 ## Adding servers
 
-An HTTP server (Streamable HTTP):
+A server at an address (Streamable HTTP):
 
 ```sh
-tap add docs https://docs.example.com/mcp
+tap add linear https://mcp.linear.app/mcp
 tap add issues https://issues.example.com/mcp --bearer-token-env ISSUES_TOKEN
 tap add search https://search.example.com/mcp --header "X-Client=tap"
 ```
 
-A stdio server: everything after `--` is the command.
+A server that is a command: everything after `--` is the command.
 
 ```sh
 tap add files -- npx -y @modelcontextprotocol/server-filesystem ~/notes
 tap add db --env DATABASE_URL='${DATABASE_URL}' --cwd ~/code/app -- node mcp/server.mjs
 ```
 
-Addresses under `example.com` are placeholders. The filesystem example requires Node.js and
-an existing `~/notes` directory; the database example requires your own server script.
-Single quotes around `'${DATABASE_URL}'` save the reference for tap to expand later, rather
-than copying your shell's current secret into the config. Supply required variables to the
-tap process your agent starts, not just to the shell where you run `tap add`.
+The single quotes keep `${DATABASE_URL}` as it is, so tap reads the variable when it starts the
+server and the secret stays out of the config. Variables come from the environment of the agent
+that uses the server, not from the shell where you run `tap add`.
 
 | Flag | Meaning |
 | --- | --- |
-| `--header K=V` | A static HTTP header. Repeat for more. |
-| `--bearer-token-env NAME` | Send `Authorization: Bearer $NAME`, read from tap's environment. |
-| `--env K=V` | An environment variable for a stdio server. Repeat for more. |
-| `--cwd DIR` | The directory a stdio server starts in. |
-| `--allow-tool GLOB` | Only these tool names may be discovered/called; repeat to allow more. |
-| `--deny-tool GLOB` | Block these tool names; deny wins over allow. Repeatable. |
-| `--reference-to SERVER` | Permit retained values from this server to flow to that destination. Repeatable. |
-| `--idle-timeout-ms N` | Override the default idle timeout for stdio (1–86400000 ms); backend state is lost. |
+| `--about TEXT` | What agents are told it is for; see [Descriptions](#descriptions) |
+| `--header KEY=VALUE` | Send this header with every request. Repeat for more |
+| `--bearer-token-env NAME` | Send the token in this variable |
+| `--env KEY=VALUE` | Set this variable for the command. Repeat for more |
+| `--cwd DIR` | Start the command here instead of in the agent's directory |
+| `--shared` | Let all agents use one process of the command |
+| `--keep-running` | Start it before it is needed, and never stop it for being idle |
+| `--idle-timeout-ms N` | Stop the command after this long unused |
+| `--allow-tool PATTERN`, `--deny-tool PATTERN` | See [Limiting tools](#limiting-tools) |
 
-Server names cannot contain dots, since tools are named `server.tool`. Adding a name tap
-already has replaces that server, and says so.
+Adding a name tap already has replaces that server. `tap remove NAME` removes one. Names hold no
+dots, since a tool's id is `server.tool`.
 
-Remove one with `tap remove NAME`. Check them all with `tap list`:
+## Descriptions
+
+Each session begins with a line for every server, so the agent knows what it is for:
 
 ```text
-files  3 tools
-docs   unavailable: its address could not be reached
+- linear: issues, projects, teams
 ```
+
+tap makes the line from what the server says about itself. When it says nothing, tap uses what its
+tools do or act on. `tap list` shows the lines. To replace one:
+
+```sh
+tap describe linear "issues and projects of the app team"
+tap describe linear --clear        # back to tap's own
+```
+
+Yours is worth writing when you have two servers of one kind, or when the agent does not think of a
+server you expect it to use. New sessions see the change.
 
 ## Signing in
 
-Many hosted MCP servers have you sign in, with OAuth, instead of pasting a token. Add the
-server by its address, then sign in once:
+Many servers have you sign in instead of pasting a token. Add the server, then sign in once:
 
 ```sh
 tap add linear https://mcp.linear.app/mcp
 tap auth linear
 ```
 
-`tap auth` opens the provider's sign-in page in your browser and waits for you to finish. tap
-then saves the sign-in and renews it while the provider allows it, so your agents can reuse it.
-Agents that are already running find the server's tools on their next search. With a remote
-selected, tap runs the OAuth exchange and stores the grant on that remote while relaying the
-browser callback automatically; no SSH session or copied redirect address is needed. Use
-`tap auth NAME --local` when you mean a server in this machine's own registry.
+Your browser opens the provider's page. tap saves the sign-in and renews it while the provider
+allows that. Agents that are already running can use the server at their next request.
 
-- **No browser opener.** Run `tap auth NAME --no-browser`, open the printed page manually in
-  your browser, and finish sign-in. The callback still returns to tap automatically.
-- **A provider that does not register clients.** tap registers itself with the provider when
-  the provider allows it. When it does not, create an app there with the redirect address
-  `http://127.0.0.1:PORT/callback`, and run `tap auth NAME --client-id ID --port PORT`. The
-  callback port is opened on the machine running tap, including when a remote is selected. For
-  an app with a secret, add `--client-secret-file FILE`; the secret is read from the file, never
-  from a flag.
-- **Signing out.** `tap auth NAME --remove` forgets the sign-in. `tap remove NAME` does too,
-  locally and through a remote. Running processes check the owner-only store before lending
-  tokens and invalidate that server's session and catalog on their next operation. Removing
-  and re-adding the same server does not restore its sign-in or authorized catalog. Already
-  sent requests may finish; provider-side token revocation remains a separate action.
+- **No browser on this machine:** `tap auth NAME --no-browser` prints the page's address. The
+  browser must be able to reach this machine at `127.0.0.1` when it is done.
+- **The provider does not let tap register itself:** create an app there with the redirect address
+  `http://127.0.0.1:PORT/callback`, and run `tap auth NAME --client-id ID --port PORT`. If the app
+  has a secret, add `--client-secret-file FILE`.
+- **Signing out:** `tap auth NAME --remove`. `tap remove NAME` does so too. Neither revokes the
+  tokens at the provider.
 
-`tap list` says when a server is waiting for this:
+Sign-ins are in `servers.json.auth.json` beside the config, readable only by you. Each belongs to
+the address it was given for. A server with a `bearerTokenEnv` or an `Authorization` header uses
+that instead.
 
-```text
-linear  unavailable: needs you to sign in: run "tap auth linear"
+## Pinned tools
+
+An agent finds most tools with `search`. For the few it uses all the time, you can offer the tool
+itself, next to `search` and `call`:
+
+```sh
+tap pin github.issue_write         # agents see it as github_issue_write
+tap pin                            # list them
+tap unpin github.issue_write
 ```
 
-Sign-ins are kept in `servers.json.auth.json` beside the config, readable only by you. tap
-refuses to use the file if anyone else can read it. A sign-in belongs to the address it was
-given for: change a server's `url` and it is asked for again. A server with a
-`bearerTokenEnv` or an `Authorization` header uses that instead and is never sent a sign-in.
-With a remote selected, `tap auth NAME` stores the sign-in on the remote. `--local` explicitly
-targets this machine's registry. Authenticated remote administration is required to create or
-remove a remote sign-in; the grant itself never travels back to the client.
+A pinned tool has its own name, schema and read-only or destructive hints, so your agent can ask
+about it, or be told to allow it, by itself. Its schema is loaded into every new session: keep the
+list short.
+
+## Approving calls
+
+Your agent decides when to ask you, not tap. To an agent that approves by tool name, everything
+that is not pinned is one tool, `call`:
+
+- Allow `search` and `call`, or run the agent with full access, to work without questions.
+- Leave `call` to be asked about, and pin and allow the tools you trust, to be asked about the rest.
+
+A hook in the agent can read the tool's id from the call's arguments. For what must never happen,
+use a policy: it holds whatever the agent allows.
+
+## Limiting tools
+
+```sh
+tap add issues https://issues.example.com/mcp --allow-tool 'get_*' --allow-tool 'list_*'
+tap add db --deny-tool 'delete_*' -- node db-server.mjs
+```
+
+With `--allow-tool`, only the tools that match exist as far as agents can tell. The tools that match
+a `--deny-tool` never do; deny wins. Patterns match the tool's name without its server and take `*`,
+`?` and `[abc]`. Tools with a `/` in their name are never offered.
+
+This limits what goes through tap. An agent with a shell and your user's permissions can edit the
+config itself.
 
 ## The config file
 
-`tap add` and `tap remove` edit this file; you can also edit it by hand.
+Commands edit this file, and you can too. A change applies to the next request.
 
 ```json
 {
@@ -162,78 +188,38 @@ remove a remote sign-in; the grant itself never travels back to the client.
       "type": "http",
       "url": "https://docs.example.com/mcp",
       "headers": { "X-Client": "tap" },
-      "bearerTokenEnv": "DOCS_TOKEN"
+      "bearerTokenEnv": "DOCS_TOKEN",
+      "about": "the handbook and the API reference"
     },
     "files": {
       "type": "stdio",
       "command": ["node", "server.mjs"],
       "cwd": "~/code/files",
-      "env": { "MODE": "read" }
+      "env": { "API_KEY": "${API_KEY}" },
+      "policy": { "allow": ["read_*"], "deny": ["read_secret"] }
     }
-  }
+  },
+  "pins": ["files.read_text"]
 }
 ```
 
 | Key | For | Meaning |
 | --- | --- | --- |
-| `type` | both | `http` or `stdio` |
-| `url` | http | The server's Streamable HTTP endpoint |
-| `headers` | http | Static headers |
-| `bearerTokenEnv` | http | Name of the environment variable holding a bearer token |
-| `command` | stdio | The command and its arguments, as an array |
-| `cwd` | stdio | Directory to start in |
-| `env` | stdio | Extra environment variables |
-| `start` | both | When this server starts: `call`, `search` or `start`; see [Settings](settings.md#when-servers-start) |
-| `idleTimeoutMs` | stdio | How long this server keeps running unused |
+| `type` | both | `http` or `stdio`; may be left out |
+| `about` | both | What agents are told it is for |
+| `keepRunning` | both | Start it early and never stop it for being idle |
+| `policy` | both | `allow` and `deny`, lists of patterns |
+| `url` | http | The server's address. It may not redirect |
+| `headers` | http | Headers to send |
+| `bearerTokenEnv` | http | The variable that holds a bearer token |
+| `command` | stdio | The command and its arguments, as a list |
+| `cwd` | stdio | The directory to start in |
+| `env` | stdio | Variables to add |
+| `shared` | stdio | One process for all agents |
+| `idleTimeoutMs` | stdio | How long it runs unused, instead of the [setting](settings.md) |
 
-- Values in `headers` and `env` expand `${NAME}` from tap's environment, so secrets stay out of the
-  file: `"env": { "API_KEY": "${API_KEY}" }`.
-- `command` and `cwd` may start with `~`.
-- A server you sign in to needs no key here: see [Signing in](#signing-in).
-- HTTP redirects are rejected: configure the final MCP endpoint so static
-  authentication headers cannot be forwarded to another destination.
-- If `servers.json` is a symlink, `tap add` and `tap remove` write through it to the real file.
+`${NAME}` in `headers` and `env` is replaced by that variable, or by nothing when it is not set.
+`command` and `cwd` may start with `~`.
 
-## Tool policy and retained-data transfer
-
-All tools remain allowed by default for compatibility. To restrict a server:
-
-```sh
-tap add issues https://issues.example.com/mcp --allow-tool 'get_*' --allow-tool 'list_*' --deny-tool '*delete*'
-tap add db --reference-to crm -- node db-server.mjs
-```
-
-The equivalent server entry can contain:
-
-```json
-{
-  "command":["node","db-server.mjs"],
-  "type":"stdio",
-  "policy":{
-    "allow":["query","list_*"],
-    "deny":["delete_*"],
-    "referenceTo":["crm"]
-  }
-}
-```
-
-Downstream tool names containing `/` are omitted from discovery and refused on calls,
-including with unrestricted policy. This keeps path-glob separators from bypassing deny rules.
-Patterns use Go path globs against the **slash-free tool name**, without a server prefix: `*`, `?` and
-character classes are supported. An absent `allow` means unrestricted; `"allow": []` allows
-nothing. Deny always wins. Invalid policy fields, values and patterns fail closed. A denied call
-does not start a backend. Discovery omits denied tools; upstream catalog counts are not filtered.
-
-`referenceTo` contains exact destination **server** names, not globs. Its absence blocks cross-server
-reference copies; same-server copies are permitted. This rule does not prevent an agent from
-reading inline data and passing it manually to another tool. It is not a complete data-loss
-prevention system. Policy files must be controlled by a trusted operator; an agent with shell/file
-access as your user may also be able to edit them. Tap does not implement a trusted approval UI.
-
-Because calls all route through `plugin_call`, native host permissions for original MCP tool
-names may no longer apply. Configure tap policy and host restrictions explicitly. Server
-`readOnlyHint` / `destructiveHint` annotations inform the agent but never grant authorization.
-
-`idleTimeoutMs` is an optional stdio-only override of the `idleTimeoutMs` [setting](settings.md),
-five minutes by default. Use a suitably long timeout for a browser, transaction or other stateful
-backend unless losing its process-local state is acceptable.
+A key tap does not know is an error, so that a misspelled `bearerTokenEnv` does not connect without
+its token. A server that is defined wrongly is left out, and `tap list` says why; the others work.

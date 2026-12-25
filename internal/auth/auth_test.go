@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
 )
 
 // provider is an MCP server behind its own OAuth authorization server: metadata, client
@@ -33,6 +34,10 @@ type provider struct {
 	// lifetime is how long a token from a sign-in lasts, in seconds; a renewed one lasts an hour.
 	lifetime int
 	register bool
+	// lookup is set for a provider that takes the address of a document as a client's id.
+	lookup bool
+	// client is who asked for the last sign-in.
+	client string
 }
 
 func newProvider(t *testing.T) *provider {
@@ -68,6 +73,9 @@ func newProvider(t *testing.T) *provider {
 		meta := map[string]any{"issuer": p.URL, "authorization_endpoint": p.URL + "/authorize", "token_endpoint": p.URL + "/token",
 			"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 			"code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"none"}}
+		if p.lookup {
+			meta["client_id_metadata_document_supported"] = true
+		}
 		if p.register {
 			meta["registration_endpoint"] = p.URL + "/register"
 		}
@@ -88,7 +96,7 @@ func newProvider(t *testing.T) *provider {
 		}
 		code := fmt.Sprintf("code-%d", len(q.Get("state")))
 		p.mu.Lock()
-		p.challenges[code] = q.Get("code_challenge")
+		p.challenges[code], p.client = q.Get("code_challenge"), q.Get("client_id")
 		p.mu.Unlock()
 		http.Redirect(w, r, q.Get("redirect_uri")+"?code="+code+"&state="+q.Get("state"), http.StatusFound)
 	})
@@ -104,7 +112,7 @@ func newProvider(t *testing.T) *provider {
 				return
 			}
 		case "refresh_token":
-			if r.Form.Get("refresh_token") != "refresh-1" {
+			if r.Form.Get("refresh_token") != "refresh-1" || r.Form.Get("resource") != p.URL+"/mcp" {
 				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 				return
 			}
@@ -255,6 +263,19 @@ func TestAuthorizeExplainsAProviderThatWillNotRegisterClients(t *testing.T) {
 	}
 }
 
+// TestAuthorizeWithoutRegistration pins which client tap is: a registered one wherever that is
+// offered, and otherwise its published document.
+func TestAuthorizeWithoutRegistration(t *testing.T) {
+	for _, register := range []bool{true, false} {
+		p := newProvider(t)
+		p.register, p.lookup = register, true
+		result, err := Authorize(context.Background(), options(t, p))
+		if want := map[bool]string{true: "registered-client", false: ClientDocument}[register]; err != nil || !result.SignedIn || p.client != want {
+			t.Fatalf("Authorize = %+v, %v as %q; want a sign-in as %q", result, err, p.client, want)
+		}
+	}
+}
+
 // TestSignInFileOthersCanReadIsRefused pins that tokens are never read from a shared file.
 func TestSignInFileOthersCanReadIsRefused(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "servers.json")
@@ -274,5 +295,28 @@ func TestFingerprintsRejectsNullGrant(t *testing.T) {
 	}
 	if _, _, err := Fingerprints(config); err == nil {
 		t.Fatal("Fingerprints accepted a null grant")
+	}
+}
+
+// TestSecretsDoNotFollowARedirectElsewhere pins that a token endpoint cannot pass a refresh
+// token on to another host by redirecting.
+func TestSecretsDoNotFollowARedirectElsewhere(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked = true }))
+	defer other.Close()
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer tokens.Close()
+	config := filepath.Join(t.TempDir(), "servers.json")
+	err := update(Path(config), func(s *store) error {
+		s.Servers["guarded"] = &grant{URL: "https://example.invalid/mcp", ClientID: "c", TokenURL: tokens.URL, Token: &oauth2.Token{RefreshToken: "secret", Expiry: time.Unix(1, 0)}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Handler(config, "guarded", "https://example.invalid/mcp").(*handler).source.Token(); err == nil || leaked {
+		t.Fatalf("renewal = %v, redirect followed = %v; want an error and no request to the other host", err, leaked)
 	}
 }

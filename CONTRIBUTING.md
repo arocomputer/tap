@@ -38,8 +38,8 @@ Dependabot opens one weekly pull request for dependency and GitHub Actions updat
 
 After publication, the release workflow writes the release's formula with
 `.github/release/formula.sh` and commits it to `Formula/tap.rb` in
-[fschrhunt/homebrew-tap](https://github.com/fschrhunt/homebrew-tap), but only
+[arocomputer/homebrew-tap](https://github.com/arocomputer/homebrew-tap), but only
 while the release is the latest stable one, so a pre-release or an older tag
 never replaces it. The tap installs, tests and audits every formula on each
 change. To change the formula, change `formula.sh`; the next release brings it.
-`RELEASE_TOKEN` must be able to push to fschrhunt/homebrew-tap.
+`RELEASE_TOKEN` must be able to push to arocomputer/homebrew-tap.

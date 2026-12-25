@@ -20,24 +20,30 @@ or modify a personal server config for tests.
 ## Code map
 
 - `cmd/tap/main.go`: process entry point and the link-time version (`dev` by default).
-- `internal/cli/`: the command line: dispatch, flags, output, and the help texts in `help.go`.
+- `internal/server/`: what an agent sees: `search`, `call`, pinned tools and the session-start text.
+- `internal/registry/`: the engine: servers and their lifetime (`engine.go`, `instance.go`), tool lists
+  (`catalog.go`), descriptions (`about.go`), search and calls. `api.go` holds `Backend`, which the
+  engine, the daemon's client and a remote all are.
+- `internal/api/`: `Backend` over HTTP, for the daemon and for remotes.
+- `internal/daemon/`: the one background process per user, config and version, and its socket.
+- `internal/remote/`: serving paired devices over TLS (`host.go`, `device.go`) and using such a host
+  (`client.go`).
+- `internal/cli/`: the commands; the help texts are in `help.go`.
+- `internal/config/`: the config file: servers, settings, pins, remotes, and atomic edits.
+- `internal/auth/`: the sign-in for `tap auth`, its owner-only store, and token renewal.
 - `internal/agents/`: reads the MCP servers in coding agents' configs, for `tap import` and the
   detection in `tap connect`.
-- `internal/auth/`: the sign-in for `tap auth`, its owner-only store, and token renewal.
-- `internal/config/`: config reads, atomic writes, settings, and environment/home expansion.
-- `internal/registry/`: lazy downstream connections, deadlines, search, calls, and tool cache.
-- `internal/discovery/`: offline field-weighted capability ranking.
+- `internal/discovery/`: offline field-weighted ranking of tools.
+- `internal/files/`: private files, locks and atomic replacement.
 - `cmd/bench/` and `bench/`: frozen retrieval evaluation and recorded-ranking comparisons.
-- `internal/remote/`: authenticated HTTP hosting, remote administration and lazy client relay.
-- `internal/server/`: the two-tool MCP surface.
 - `internal/human/`: terminal-safe writer that escapes control characters in text for people.
-- `internal/wire/`: ordered JSON, raw SDK response preservation, and inbound byte limits.
-- `test/fixture/`: local stdio/HTTP fixture with success, error, structured, noisy and hang modes.
+- `internal/wire/`: ordered JSON, metadata that passes between hops, and inbound byte limits.
+- `test/fixture/`: local stdio/HTTP fixture whose flags choose how it behaves.
 - `test/*_test.go`: black-box CLI and MCP tests with temporary configs.
 - `test/testdata/`: the CLI help snapshot.
 - `docs/`: user docs with examples; update them with any user-visible change.
 - `install.sh`: the checksum-verified installer. The Homebrew formula lives in
-  fschrhunt/homebrew-tap; the release workflow writes it with `.github/release/formula.sh`.
+  arocomputer/homebrew-tap; the release workflow writes it with `.github/release/formula.sh`.
 - `.github/release/`: `release.sh` (review the notes, then dispatch Actions after CI passes),
   `changelog.sh` (the release commit's notes; never edit `CHANGELOG.md` by hand),
   `package.sh` (build archives), and the formula generator, PR helper and offline tests.
@@ -51,6 +57,8 @@ builds into a temporary directory by default; `TAG=vX.Y.Z TAP_PACKAGE_DIR=DIR
 before publication. Native version checks run only for the host platform.
 
 ## Conventions
+
+Every session of every agent loads the texts in `internal/server`: `TestSurface` keeps them small.
 
 Use the fewest moving parts. Keep Go and the official MCP Go SDK for both server and clients.
 Document public contracts and non-obvious constraints or reasons, especially security
