@@ -30,11 +30,12 @@ With no argument it reads every place it knows:
 | Claude Code (`claude`) | `~/.claude.json`, with the servers of the project you are in, and `./.mcp.json` |
 | Codex (`codex`) | `~/.codex/config.toml` |
 | OpenCode (`opencode`) | `~/.config/opencode/opencode.json` or `.jsonc`, and `./opencode.json` or `.jsonc` |
+| Copilot (`copilot`) | `~/.copilot/mcp-config.json` |
 | Cursor (`cursor`) | `~/.cursor/mcp.json` |
-| VS Code (`vscode`) | `./.vscode/mcp.json` |
+| VS Code (`vscode`) | your user profile's `mcp.json`, and `./.vscode/mcp.json` |
 
-For Claude Code, Codex and OpenCode, the home-level paths follow `CLAUDE_CONFIG_DIR`,
-`CODEX_HOME` and `XDG_CONFIG_HOME` when set, matching those agents' config locations.
+The home-level paths follow `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `COPILOT_HOME` and
+`XDG_CONFIG_HOME` when set, as the agents themselves do.
 
 Name one or more agents to read only those, or give the path of any config file with an
 `mcpServers`, `servers` or `mcp` table: `tap import codex`, `tap import ./team/mcp.json`.

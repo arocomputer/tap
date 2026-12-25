@@ -116,11 +116,11 @@ Then register tap with the agents it finds on this machine:
 
 ```sh
 tap connect             # every agent tap finds
-tap connect claude      # one of them: claude, codex or opencode
+tap connect claude      # one of them: claude, codex, opencode, copilot or vscode
 ```
 
-It runs the agent's own command — `claude mcp add`, `codex mcp add`, `opencode mcp add` — and
-reports each agent as `connected`, or `has tap already` when its config has tap in it already.
+It runs the agent's own command, such as `claude mcp add` or `code --add-mcp`, and reports each
+agent as `connected`, or `has tap already` when its config has tap in it already.
 Only the agent's own command writes the agent's config. After verifying the copied servers,
 remove their original entries from each agent's config, leaving tap. Start a new agent session
 so it loads the new setup. Otherwise the agent may load both tap and the original servers.
@@ -154,7 +154,24 @@ for one project. Merge this entry into the existing config rather than replacing
 }
 ```
 
-**Any other MCP client:**
+**VS Code:**
+
+```sh
+code --add-mcp '{"name":"tap","type":"stdio","command":"tap"}'
+```
+
+**Copilot**, in `~/.copilot/mcp-config.json`. `copilot mcp add tap -- tap` writes the entry without
+`deferTools`, which keeps tap's two tools in view when Copilot puts others away; add it by hand:
+
+```json
+{
+  "mcpServers": {
+    "tap": { "command": "tap", "args": [], "tools": ["*"], "deferTools": "never" }
+  }
+}
+```
+
+**Cursor**, in `~/.cursor/mcp.json`, **and any other MCP client:**
 
 ```json
 {
@@ -171,6 +188,9 @@ To use one machine's servers from others, see [Remote](remote.md).
 
 ## Troubleshooting setup
 
+- **Codex refuses `call`:** Codex asks before a tool that can change things, and `codex exec` cannot
+  ask. Run Codex with full access, or add `default_tools_approval_mode = "approve"` under
+  `[mcp_servers.tap]` to let it use every tool tap offers.
 - **`tap: command not found`:** add the install directory to `PATH` and open a new shell.
   If an agent cannot find tap, use the binary's absolute path in its MCP config; GUI apps
   may not inherit your shell's `PATH`.

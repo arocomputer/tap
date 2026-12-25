@@ -27,14 +27,14 @@ var topics = []topic{
 		usage: []string{"tap connect [AGENT...]"},
 		about: "Runs each coding agent's own command to add tap as an MCP server, and reports what\n" +
 			"it found. With no AGENT it connects every agent it finds on this machine; AGENT is\n" +
-			"claude, codex or opencode, or several of them. Only the agent's own command writes the\n" +
+			"claude, codex, opencode, copilot or vscode, or several of them. Only the agent's own command writes the\n" +
 			"agent's config, and an agent that already has tap is left as it is.",
 		examples: []string{"tap connect                 # every agent on this machine", "tap connect claude", "tap connect codex opencode"}},
 	{name: "import", group: "Servers", summary: "bring over the servers your agents already have", page: "servers.md#bringing-over-an-agents-servers",
 		usage: []string{"tap import [SOURCE...] [--dry-run] [--force]"},
 		about: "Reads the MCP servers that coding agents keep in their own configs and adds them to tap.\n" +
-			"With no SOURCE it looks in every place it knows. SOURCE is claude, codex, opencode, cursor,\n" +
-			"vscode, or the path of a config file. The agents' files are only read, never changed.\n" +
+			"With no SOURCE it looks in every place it knows. SOURCE is claude, codex, opencode, copilot,\n" +
+			"cursor, vscode, or the path of a config file. The agents' files are only read, never changed.\n" +
 			"Check the servers with tap list, then take them out of the agents' configs and leave tap.",
 		examples: []string{"tap import --dry-run        # see what would be added", "tap import                  # add them", "tap import codex", "tap import ./team/mcp.json"},
 		flags: [][2]string{{"-n, --dry-run", "show what would be added and add nothing"}, {"-f, --force", "replace servers tap already has under the same name"},

@@ -26,7 +26,7 @@ func connectSandbox(t *testing.T) *connectBox {
 			t.Fatal(err)
 		}
 	}
-	c.env = []string{"HOME=" + c.home, "PATH=" + c.stubs, "CLAUDE_CONFIG_DIR=", "CODEX_HOME=", "XDG_CONFIG_HOME="}
+	c.env = []string{"HOME=" + c.home, "PATH=" + c.stubs, "CLAUDE_CONFIG_DIR=", "CODEX_HOME=", "XDG_CONFIG_HOME=", "COPILOT_HOME="}
 	return c
 }
 
@@ -78,8 +78,12 @@ func TestConnect(t *testing.T) {
 		c.stub(t, "claude", "", 0)
 		c.stub(t, "codex", "", 0)
 		c.stub(t, "opencode", "", 0)
+		c.stub(t, "copilot", "", 0)
+		c.stub(t, "code", "", 0)
 		r := c.run("connect")
-		equal(t, r, result{0, "claude    connected\ncodex     connected\nopencode  connected\n", ""})
+		equal(t, r, result{0, "claude    connected\ncodex     connected\nopencode  connected\ncopilot   connected\nvscode    connected\n", ""})
+		equal(t, c.invoked(t, "copilot"), "mcp add tap -- tap")
+		equal(t, c.invoked(t, "code"), `--add-mcp {"name":"tap","type":"stdio","command":"tap"}`)
 		equal(t, c.invoked(t, "claude"), "mcp add --scope user tap -- tap")
 		equal(t, c.invoked(t, "codex"), "mcp add tap -- tap")
 		equal(t, c.invoked(t, "opencode"), "mcp add --global tap -- tap")

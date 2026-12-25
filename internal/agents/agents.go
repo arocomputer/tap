@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -52,7 +53,8 @@ func (c *Config) Has(name string) bool {
 
 // Place is a file where an agent may keep servers.
 type Place struct {
-	// ID is what a person types to pick the agent: claude, codex, opencode, cursor or vscode.
+	// ID is what a person types to pick the agent: claude, codex, opencode,
+	// copilot, cursor or vscode.
 	ID, Agent, Path string
 	// User is set for the file the agent's own command writes, as opposed to a project's.
 	User bool
@@ -68,19 +70,29 @@ func Places(home, cwd string) []Place {
 	if value := os.Getenv("CODEX_HOME"); value != "" {
 		codexHome = value
 	}
-	openCodeHome := filepath.Join(home, ".config")
+	configHome := filepath.Join(home, ".config")
 	if value := os.Getenv("XDG_CONFIG_HOME"); value != "" {
-		openCodeHome = value
+		configHome = value
+	}
+	copilotHome := filepath.Join(home, ".copilot")
+	if value := os.Getenv("COPILOT_HOME"); value != "" {
+		copilotHome = value
+	}
+	codeHome := filepath.Join(configHome, "Code")
+	if runtime.GOOS == "darwin" {
+		codeHome = filepath.Join(home, "Library", "Application Support", "Code")
 	}
 	return []Place{
 		{"claude", "Claude Code", filepath.Join(claudeHome, ".claude.json"), true},
 		{"claude", "Claude Code", filepath.Join(cwd, ".mcp.json"), false},
 		{"codex", "Codex", filepath.Join(codexHome, "config.toml"), true},
-		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.jsonc"), true},
-		{"opencode", "OpenCode", filepath.Join(openCodeHome, "opencode", "opencode.json"), true},
+		{"opencode", "OpenCode", filepath.Join(configHome, "opencode", "opencode.jsonc"), true},
+		{"opencode", "OpenCode", filepath.Join(configHome, "opencode", "opencode.json"), true},
 		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.jsonc"), false},
 		{"opencode", "OpenCode", filepath.Join(cwd, "opencode.json"), false},
+		{"copilot", "Copilot", filepath.Join(copilotHome, "mcp-config.json"), true},
 		{"cursor", "Cursor", filepath.Join(home, ".cursor", "mcp.json"), true},
+		{"vscode", "VS Code", filepath.Join(codeHome, "User", "mcp.json"), true},
 		{"vscode", "VS Code", filepath.Join(cwd, ".vscode", "mcp.json"), false},
 	}
 }

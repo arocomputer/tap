@@ -325,6 +325,8 @@ var adders = []struct {
 	{"claude", []string{"claude", "mcp", "add", "--scope", "user", "tap", "--", "tap"}},
 	{"codex", []string{"codex", "mcp", "add", "tap", "--", "tap"}},
 	{"opencode", []string{"opencode", "mcp", "add", "--global", "tap", "--", "tap"}},
+	{"copilot", []string{"copilot", "mcp", "add", "tap", "--", "tap"}},
+	{"vscode", []string{"code", "--add-mcp", `{"name":"tap","type":"stdio","command":"tap"}`}},
 }
 
 // hasTap reports whether an agent's own config already holds tap.
@@ -384,7 +386,7 @@ func (s *shell) connect(args []string) error {
 		}
 		if !has {
 			if _, err := exec.LookPath(a.command[0]); err != nil && named {
-				return fmt.Errorf("no %s command was found on this machine, so tap cannot connect %s", a.id, a.id)
+				return fmt.Errorf("no %s command was found on this machine, so tap cannot connect %s", a.command[0], a.id)
 			} else if err != nil {
 				continue
 			}
