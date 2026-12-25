@@ -21,16 +21,12 @@ few round trips and few processes.
 
 ## Next
 
-- [ ] Send the `resource` parameter when renewing a sign-in. The SDK sends it when signing in;
-      renewal goes through `golang.org/x/oauth2`, which has no place for it (`internal/auth/auth.go`).
-- [ ] Client ID metadata documents, which the 2026-07-28 revision prefers to registering a client.
-      They need a public address for tap to be known by.
-- [ ] `tap connect` for the other agents that `tap import` reads, Cursor and VS Code.
-- [ ] Copilot has a setting like `anthropic/alwaysLoad`, `deferTools`; set it when connecting it.
-- [ ] Listen for the newest protocol revision's change notices, so that lists of servers without a
-      session stay current without asking.
+- [ ] `tap connect cursor`, once Cursor has a command that adds a server. Until then its config is
+      edited by hand; tap writes no agent's config itself.
+- [ ] `tap connect copilot` with `deferTools`, once `copilot mcp add` can set it.
 
 ## Not known
 
 - How tap compares with an agent's own tool search on the same tasks. No independent study exists.
-- Behavior on macOS beyond the tests in CI, and exact token counts per model.
+- Sign-in with a real provider that looks clients up instead of registering them; the tests use a
+  stand-in. It needs `https://aro.computer/tap/client.json` to be live.

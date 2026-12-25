@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,5 +29,21 @@ func TestIntroduceStaysSmall(t *testing.T) {
 	}
 	if strings.Contains(instructions+names, "broken") || !strings.Contains(names, "service-0, service-1") || !strings.HasSuffix(names, " more") {
 		t.Fatal(names)
+	}
+}
+
+// TestSchemasMatchWhatIsRead pins that agents are told of exactly the arguments tap reads.
+func TestSchemasMatchWhatIsRead(t *testing.T) {
+	for text, args := range map[string]any{searchSchema: searchArgs{}, callSchema: callArgs{}} {
+		var schema struct{ Properties map[string]any }
+		if err := json.Unmarshal([]byte(text), &schema); err != nil {
+			t.Fatal(err)
+		}
+		read := map[string]any{}
+		b, _ := json.Marshal(args)
+		_ = json.Unmarshal(b, &read)
+		if told := slices.Sorted(maps.Keys(schema.Properties)); !slices.Equal(told, slices.Sorted(maps.Keys(read))) {
+			t.Errorf("the schema names %v and tap reads %v", told, slices.Sorted(maps.Keys(read)))
+		}
 	}
 }

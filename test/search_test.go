@@ -139,17 +139,22 @@ func TestEveryPage(t *testing.T) {
 	equal(t, len(ids(h.search(map[string]any{"server": "fixture"}))), 3)
 }
 
-// TestAnnouncedChange pins that the search after a server says its tools changed sees them.
+// TestAnnouncedChange pins that the search after a server says its tools changed sees them,
+// whichever protocol revision the server speaks.
 func TestAnnouncedChange(t *testing.T) {
-	h := start(t, map[string]any{"fixture": definition("--notify")})
-	h.initialize()
-	h.search(map[string]any{"query": "echo"})
-	h.call("data", nil)
-	eventually(t, "the new definition", func() bool {
-		tool := h.search(map[string]any{"ids": []string{"fixture.echo"}})["tools"].([]any)[0].(map[string]any)
-		return tool["description"] == "Updated echo contract."
-	})
-	contains(t, output(t, (&box{t: t, config: h.config}).run("list", "--cached")), "fixture changed the definition of echo on ")
+	for _, modes := range [][]string{{"--notify"}, {"--notify", "--modern-only"}} {
+		t.Run(strings.Join(modes, " "), func(t *testing.T) {
+			h := start(t, map[string]any{"fixture": definition(modes...)})
+			h.initialize()
+			h.search(map[string]any{"query": "echo"})
+			h.call("data", nil)
+			eventually(t, "the new definition", func() bool {
+				tool := h.search(map[string]any{"ids": []string{"fixture.echo"}})["tools"].([]any)[0].(map[string]any)
+				return tool["description"] == "Updated echo contract."
+			})
+			contains(t, output(t, (&box{t: t, config: h.config}).run("list", "--cached")), "fixture changed the definition of echo on ")
+		})
+	}
 }
 
 // TestTiesKeepConfigOrder pins that equal matches come in the order the user listed the servers.
