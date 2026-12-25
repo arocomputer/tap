@@ -49,7 +49,10 @@ func IsRequiredMessage(msg string) bool { return requiredMessage.MatchString(msg
 // grant is one server's sign-in: the client tap is registered as, where its tokens are
 // renewed, and the token itself. URL binds it to the endpoint it was given for.
 type grant struct {
-	URL          string        `json:"url"`
+	URL string `json:"url"`
+	// Resource is what the tokens are for, as the server names itself. It is empty in a
+	// sign-in saved before tap kept it.
+	Resource     string        `json:"resource,omitempty"`
 	ClientID     string        `json:"clientId"`
 	ClientSecret string        `json:"clientSecret,omitempty"`
 	AuthURL      string        `json:"authUrl"`
@@ -196,7 +199,7 @@ func (s *source) Token() (*oauth2.Token, error) {
 			Endpoint: oauth2.Endpoint{AuthURL: g.AuthURL, TokenURL: g.TokenURL, AuthStyle: oauth2.AuthStyle(g.AuthStyle)}}
 		ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), 30*time.Second)
 		defer cancel()
-		renewed, err := cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: g.Token.RefreshToken}).Token()
+		renewed, err := renew(ctx, &cfg, g)
 		if err != nil {
 			return err
 		}
@@ -210,6 +213,17 @@ func (s *source) Token() (*oauth2.Token, error) {
 		return nil, err
 	}
 	return token, nil
+}
+
+// renew exchanges a refresh token for a new access token, naming the resource it is for as the
+// MCP authorization spec asks. The oauth2 package takes extra parameters only in Exchange, so
+// this turns one into a renewal; its empty code counts as none.
+func renew(ctx context.Context, cfg *oauth2.Config, g *grant) (*oauth2.Token, error) {
+	if g.Resource == "" {
+		return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: g.Token.RefreshToken}).Token()
+	}
+	return cfg.Exchange(ctx, "", oauth2.SetAuthURLParam("grant_type", "refresh_token"),
+		oauth2.SetAuthURLParam("refresh_token", g.Token.RefreshToken), oauth2.SetAuthURLParam("resource", g.Resource))
 }
 
 // handler is the non-interactive side: it lends the saved token, and answers a refusal by
@@ -242,6 +256,10 @@ func (h *handler) Authorize(_ context.Context, _ *http.Request, resp *http.Respo
 	_ = resp.Body.Close()
 	return &Required{Server: h.source.name}
 }
+
+// ClientDocument describes tap to providers that look a client up instead of registering it.
+// The website serves it, from public/tap/client.json in arocomputer/www.
+const ClientDocument = "https://aro.computer/tap/client.json"
 
 // Options describe one sign-in.
 type Options struct {
@@ -309,17 +327,21 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 
 	path := Path(o.ConfigPath)
 	client := newClient()
-	signedIn := false
+	signedIn, page, resource := false, false, ""
 	config := &sdk.AuthorizationCodeHandlerConfig{
 		RedirectURL:         redirect,
 		RequestRefreshToken: true,
 		Client:              client,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *sdk.AuthorizationArgs) (*sdk.AuthorizationResult, error) {
+			page = true
+			if u, err := url.Parse(args.URL); err == nil {
+				resource = u.Query().Get("resource")
+			}
 			return fetch(ctx, o, args.URL, landed)
 		},
 		NewTokenSource: func(_ context.Context, cfg *oauth2.Config, token *oauth2.Token) (oauth2.TokenSource, error) {
 			err := update(path, func(s *store) error {
-				s.Servers[o.Name] = &grant{URL: o.Endpoint, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, AuthURL: cfg.Endpoint.AuthURL,
+				s.Servers[o.Name] = &grant{URL: o.Endpoint, Resource: resource, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, AuthURL: cfg.Endpoint.AuthURL,
 					TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle), Scopes: cfg.Scopes, Token: token}
 				return nil
 			})
@@ -347,21 +369,33 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 	if Has(o.ConfigPath, o.Name, o.Endpoint) {
 		config.InitialTokenSource = &source{path: path, name: o.Name, endpoint: o.Endpoint, client: client}
 	}
-	flow, err := sdk.NewAuthorizationCodeHandler(config)
-	if err != nil {
-		return nil, err
+	connect := func() (*mcp.ClientSession, error) {
+		flow, err := sdk.NewAuthorizationCodeHandler(config)
+		if err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "tap", Version: o.Version}, nil).Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint: o.Endpoint,
+			HTTPClient: &http.Client{
+				Transport:     headers{o.Headers},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			},
+			OAuthHandler:         flow,
+			MaxRetries:           -1,
+			MaxEventSize:         wire.MaxMessageBytes,
+			DisableStandaloneSSE: true,
+		}, nil)
 	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "tap", Version: o.Version}, nil).Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: o.Endpoint,
-		HTTPClient: &http.Client{
-			Transport:     headers{o.Headers},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		OAuthHandler:         flow,
-		MaxRetries:           -1,
-		MaxEventSize:         wire.MaxMessageBytes,
-		DisableStandaloneSSE: true,
-	}, nil)
+	session, err := connect()
+	if err != nil && o.ClientID == "" && unregistered(err) {
+		// Registering works with nearly every provider, whatever port tap listens on. One that
+		// does not take it may look tap's document up; if not, the first refusal says more.
+		config.DynamicClientRegistrationConfig = nil
+		config.ClientIDMetadataDocumentConfig = &sdk.ClientIDMetadataDocumentConfig{URL: ClientDocument}
+		if other, otherErr := connect(); otherErr == nil || page {
+			session, err = other, otherErr
+		}
+	}
 	if err != nil {
 		return nil, explain(err, o)
 	}
@@ -430,6 +464,12 @@ func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return wire.BoundResponse(http.DefaultTransport.RoundTrip(r))
+}
+
+// unregistered reports whether a sign-in failed because the provider would not register tap.
+// The SDK tells only in its text.
+func unregistered(err error) bool {
+	return strings.Contains(err.Error(), "no configured client registration methods") || strings.Contains(err.Error(), "failed to register client")
 }
 
 // explain turns the failures a person can act on into what to do about them.
