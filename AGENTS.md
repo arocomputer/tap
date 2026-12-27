@@ -87,3 +87,11 @@ Settled design choices; don't reopen one without a reason it didn't weigh.
   stand-in. It needs `https://aro.computer/tap/client.json` to be live.
 
 Planned work is in the repository's issues.
+
+## Optimize
+
+What the `optimize` skill from [Aro's plugins](https://github.com/arocomputer/plugins/tree/main/optimize) needs to know about this repository.
+
+- **Contracts:** the texts in `internal/server` that every agent loads, the CLI's output and help, and the config file.
+- **Benchmarks:** `go test ./internal/discovery -run '^$' -bench . -benchmem` for ranking, and `go test ./test -run '^$' -bench '^BenchmarkDiscoveryCall$'` for a search and a call end to end.
+- **Checks:** `./x check`.
