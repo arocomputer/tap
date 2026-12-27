@@ -13,7 +13,7 @@ usage: ./x [command] [args...]
   lint               Run go vet
   test [args...]     Forward arguments to go test (default: ./...)
   build [args...]    Forward arguments to go build (default: ./...)
-  hooks              Install the pre-commit hook (Husky), once per clone
+  hooks              Point Git at the hooks in .githooks, once per clone
   help | --help | -h Show this help
 EOF
 }
@@ -54,7 +54,7 @@ case "$command" in
             gofmt -l -w .
         fi
         ;;
-    hooks) npx --yes husky@9.1.7; printf 'Pre-commit hook installed (Husky).\n' ;;
+    hooks) git config core.hooksPath .githooks; printf 'Hooks installed from .githooks.\n' ;;
     lint) go vet ./... ;;
     test)
         if [ "$#" -eq 0 ]; then set -- ./...; fi
