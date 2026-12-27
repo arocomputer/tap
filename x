@@ -21,6 +21,12 @@ EOF
 # Reject invalid arguments before running any command that could write files.
 invalid() { usage >&2; exit 2; }
 
+# Hooks are installed per clone, so say when a check runs without them.
+hooks_hint() {
+    [ -n "${CI-}" ] || [ "$(git config core.hooksPath 2> /dev/null)" = .githooks ] ||
+        echo "x: this clone's Git hooks aren't installed; run ./x hooks." >&2
+}
+
 command=${1-check}
 if [ "$#" -gt 0 ]; then shift; fi
 
@@ -34,6 +40,7 @@ esac
 
 case "$command" in
     check)
+        hooks_hint
         ./x fmt --check
         ./x lint
         ./x build
