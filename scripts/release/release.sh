@@ -1,7 +1,7 @@
 #!/bin/sh
 # Releases tap from an up-to-date main checkout:
 #
-#   .github/release/release.sh v1.0.0
+#   scripts/release/release.sh v1.0.0
 #
 # Drafts the notes (the pull requests merged since the last release) and opens
 # them in your editor; what you save becomes the GitHub release and its
@@ -13,7 +13,7 @@ set -eu
 
 fail() { echo "release: $*" >&2; exit 1; }
 tag=${1:-}
-case $tag in v[0-9]*.[0-9]*.[0-9]*) ;; *) fail "usage: .github/release/release.sh vX.Y.Z" ;; esac
+case $tag in v[0-9]*.[0-9]*.[0-9]*) ;; *) fail "usage: scripts/release/release.sh vX.Y.Z" ;; esac
 command -v gh >/dev/null 2>&1 || fail "needs gh, the GitHub CLI"
 cd "$(git rev-parse --show-toplevel)"
 

@@ -16,7 +16,7 @@ class PackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(os.environ.get("TAP_PACKAGE_DIR", temporary)).resolve()
             if "TAP_PACKAGE_DIR" not in os.environ:
-                subprocess.run([str(root / ".github/release/package.sh"), str(out)],
+                subprocess.run([str(root / "scripts/release/package.sh"), str(out)],
                                cwd=root, env=dict(os.environ, TAG=tag), check=True)
             platforms = ("linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64")
             expected = {f"tap_{tag}_{platform}.tar.gz" for platform in platforms}
@@ -44,7 +44,7 @@ class PackageTests(unittest.TestCase):
                             version = subprocess.check_output([str(binary), "--version"], text=True).strip()
                             self.assertEqual(version, tag)
             # The formula must consume the manifest that accompanies these archives.
-            formula = subprocess.check_output([str(root / ".github/release/formula.sh"), tag,
+            formula = subprocess.check_output([str(root / "scripts/release/formula.sh"), tag,
                                                str(out / "checksums.txt")], cwd=root, text=True)
             for digest in checksums.values():
                 self.assertIn(f'sha256 "{digest}"', formula)

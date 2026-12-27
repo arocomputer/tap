@@ -1,9 +1,9 @@
-name: Release
+name: release
 
 # A release tag vX.Y.Z releases tap: the same checks as CI, archives for macOS and Linux with
 # checksums and build provenance, notes from CHANGELOG.md, the formula in arocomputer/homebrew-tap, and a
-# real install of the release on both systems. .github/release/release.sh asks Actions to make the tag.#
-# CHANGELOG.md is an output. .github/release/release.sh starts this with
+# real install of the release on both systems. scripts/release/release.sh asks Actions to make the tag.
+# CHANGELOG.md is an output. scripts/release/release.sh starts this with
 # reviewed notes; the tag job adds them to CHANGELOG.md in a release commit on
 # top of main, tags that commit, and opens a pull request that brings the
 # changelog to main. The tag then runs the release with the same notes.
@@ -58,7 +58,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo 'The release notes are empty.' >&2; exit 1; }
-          .github/release/changelog.sh "$TAG" "$RUNNER_TEMP/notes.md"
+          scripts/release/changelog.sh "$TAG" "$RUNNER_TEMP/notes.md"
           git -c core.hooksPath=/dev/null commit -qm "release: $TAG" -- CHANGELOG.md
           git tag -a "$TAG" -m "$TAG"
           # The release token's pushes start workflows: the tag runs the
@@ -110,12 +110,12 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           CGO_ENABLED: '0'
-        run: .github/release/package.sh
+        run: scripts/release/package.sh
       - name: Verify the packaged release
         env:
           TAG: ${{ github.ref_name }}
           TAP_PACKAGE_DIR: dist
-        run: ./x package-check
+        run: ./x package
       # Proves each archive was built here, from this tag: gh attestation verify FILE -R arocomputer/tap
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "refs/tags/$TAG^{commit}^" origin/main
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -O "$RUNNER_TEMP/checksums.txt"
-          .github/release/formula.sh "$TAG" "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tap.rb"
+          scripts/release/formula.sh "$TAG" "$RUNNER_TEMP/checksums.txt" > "$RUNNER_TEMP/tap.rb"
       # Commits it to Formula/tap.rb in arocomputer/homebrew-tap while this is the latest
       # stable release, so `brew upgrade` brings it.
       - uses: arocomputer/actions/release/formula@89588913026e6299859454010882bc015e1de012 # release/formula/v1.0.0

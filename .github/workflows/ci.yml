@@ -1,4 +1,4 @@
-name: CI
+name: ci
 
 on:
   workflow_dispatch:
@@ -22,10 +22,9 @@ env:
 
 jobs:
   # Whether the change touches anything the checks read. Prose, images and
-  # repository settings don't, so Linux and macOS are skipped for them. Any
+  # repository settings don't, so linux and macos are skipped for them. Any
   # other path, a run by hand, or a failure here runs both.
   changes:
-    name: Changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -51,16 +50,15 @@ jobs:
           while IFS= read -r path; do
             case "$path" in
               # Go builds, vets and formats every folder, so a Go file is code wherever it is.
-              *.go | .github/workflows/ci.yml | .github/release/*) code=true ;;
+              *.go | .github/workflows/ci.yml) code=true ;;
               docs/* | assets/* | .github/* | .githooks/*) ;;
-              README.md | AGENTS.md | CLAUDE.md | CHANGELOG.md | CONTRIBUTING.md | SECURITY.md | TODO.md) ;;
+              README.md | AGENTS.md | CLAUDE.md | CHANGELOG.md | CONTRIBUTING.md | SECURITY.md) ;;
               *) code=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
-  Linux:
-    name: Linux
+  linux:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
@@ -87,8 +85,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
   # Everything ./x check runs except the formatting check and the release
   # archives, which come out the same on Linux, where releases are built.
-  macOS:
-    name: macOS
+  macos:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-latest
