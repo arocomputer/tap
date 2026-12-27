@@ -1,211 +1,82 @@
 # Command line
 
-Started by an agent, `tap` with no arguments is the MCP server. The commands let you set tap up
-from a shell and see what your agent sees. Run in a terminal with no arguments, `tap` prints a
-short introduction instead of waiting for an agent that is not there.
+An agent runs `tap` with no arguments, and gets an MCP server. The commands are for you.
 
 | Command | Does |
 | --- | --- |
-| `tap` | Serve MCP over stdio |
-| `tap connect [AGENT...]` | Point your coding agents at tap (see [Install](install.md)) |
-| `tap import [SOURCE...]` | Add the servers your agents already have (see [Servers](servers.md)) |
-| `tap add NAME URL` | Add an HTTP server |
-| `tap add NAME -- COMMAND [ARGUMENT...]` | Add a stdio server |
-| `tap remove NAME` | Remove a server and its saved sign-in |
-| `tap list` | The servers and how many tools each has |
-| `tap refresh [NAME]` | Ask one server, or all of them, for its tools again |
+| `tap connect [AGENT...]` | Point your coding agents at tap ([Install](install.md#connect-your-agent)) |
+| `tap import [SOURCE...]` | Copy the servers your agents already have ([Servers](servers.md#bringing-over-an-agents-servers)) |
+| `tap add NAME URL` | Add a server at an address |
+| `tap add NAME -- COMMAND [ARGUMENT...]` | Add a server that is a command |
+| `tap remove NAME` | Remove a server, with its sign-in |
+| `tap list [NAME]` | Check the servers |
+| `tap describe NAME [TEXT]` | See or replace what agents are told a server is for |
 | `tap auth NAME` | Sign in to a server |
-| `tap search QUERY...` | Find tools, with what is needed to call them |
-| `tap inspect SERVER.TOOL` | Print one tool's whole contract |
-| `tap call SERVER.TOOL [KEY=VALUE]... [--args JSON]` | Call a tool |
-| `tap remote serve` | Host the registry with paired-device HTTPS |
-| `tap remote pair NAME HTTPS_URL` | Pair this device after manually verifying the host fingerprint |
-| `tap remote devices` | List devices paired to this serving machine |
-| `tap remote revoke DEVICE_ID` | Revoke one paired device on this serving machine |
-| `tap remote use NAME` | Select a saved remote for CLI commands and stdio relays |
-| `tap remote list` | List saved remote profiles and the selected one |
-| `tap remote remove NAME` | Remove a saved remote profile |
-| `tap remote off` | Return to the saved local registry |
-| `tap remote status [--check]` | Show the selected target; optionally check reachability |
-| `tap config [NAME]` | Show the [settings](settings.md), or one of them |
-| `tap config set NAME VALUE` | Change a setting; `--server NAME` for one server's own |
-| `tap config unset NAME` | Return a setting to its default, or a server to the general value |
+| `tap search QUERY...` | Find tools, as an agent does |
+| `tap inspect SERVER.TOOL` | Print one tool's description and schemas |
+| `tap call SERVER.TOOL [KEY=VALUE]...` | Call a tool |
+| `tap pin [SERVER.TOOL...]` | Give agents a tool directly, or list the ones they have |
+| `tap unpin SERVER.TOOL...` | Undo that |
+| `tap remote ...` | Use one machine's servers from others ([Remote](remote.md)) |
+| `tap daemon status`, `tap daemon stop` | Show or stop the process agents share |
+| `tap config` | Show or change the [settings](settings.md) |
 | `tap path` | Print the config file tap reads |
 | `tap version` | Print the version |
-| `tap help [COMMAND]` | Help for tap, or for one command |
 
-## Help
+`tap help COMMAND` shows a command's flags and examples.
 
-Use `tap help` for every command, shared flags and environment variables. Use
-`tap help COMMAND` for one command's usage, examples and flags:
+Flags go anywhere among a command's arguments, as `--flag value` or `--flag=value`. Everything
+after `--` is taken as it is. With a [remote](remote.md) selected, the commands that work with
+servers use the remote's; `--local` uses this machine's.
 
-```sh
-tap help
-tap help add
-tap help remote
-```
+## Output
 
-`tap --help`, `tap COMMAND --help` and `tap COMMAND -h` are supported aliases.
-Help flags before `--` show help without running the command. After `--`, they belong to
-the downstream command: `tap add files -- node server.mjs --help` adds that command as written.
-
-## Flags
-
-Flags may come before, between or after a command's arguments, as `--flag value` or
-`--flag=value`. A flag a command does not have is an error, with the nearest one it does have.
-Everything after `--` is taken as written: for `tap add`, it is the server's command.
-
-| Flag | Commands | Meaning |
-| --- | --- | --- |
-| `-h`, `--help` | all | Show help |
-| `--version` | `tap` | Print the version |
-| `--json` | `import`, `list`, `refresh`, `search`, `call`, `config` | Print JSON instead of text |
-| `--local` | `import`, `add`, `remove`, `list`, `refresh`, `search`, `inspect`, `call`, `auth` | Use this machine's servers while a remote is selected |
-| `--cached` | `list` | Print the tool lists tap has saved, without asking the servers |
-| `--server NAME` | `search`, `config` | Look only in this server; with no query, list its tools. For `config`, the server whose own setting to read or change |
-| `--limit N` | `search` | How many tools to print (default: `searchLimit`, 8). Local: at least 1; remote: 1–25 |
-| `--offset N` | `search` | Skip this many matches, to continue a longer list |
-| `--refresh` | `search` | Ask the servers for their tools first |
-| `--detail auto\|full\|summary` | `search` | Schema detail, visible with `--json`: whole schemas or summaries (default `full`) |
-| `--max-bytes N` | `search` | Discovery response budget, 1024–16777216 bytes (default 16777216); applies before text or JSON rendering |
-| `--args JSON` | `call` | The arguments as a JSON object; `-` reads standard input |
-| `-n`, `--dry-run` | `import` | Show what would be added and add nothing |
-| `-f`, `--force` | `import` | Replace servers tap already has under the same name |
-
-With a remote selected, registry commands including `auth` use it; `--local` uses the
-saved local registry. `config` always manages this local tap installation. `import` reads
-this machine's agent files and requires `--local` when a remote is selected. See
-[Remote](remote.md) for listener, TLS and authentication options.
-`path` still prints the local config file that stores the remote selection.
-
-## Output and exit codes
-
-What you asked for is printed on standard output; anything tap says about it, such as an error,
-a hint for what to run next, or a note that it is waiting on the servers, goes to standard
-error. Hints and waiting notes are only written to a terminal, so pipes and logs stay clean.
-Use `--json` in scripts: the text for people may change. Human output, diagnostics and
-downstream stderr render terminal controls (including OSC sequences and Unicode format
-controls) as visible escapes, preserving tabs and newlines. JSON output preserves data.
+What you asked for goes to standard output, and everything else, such as errors and hints, to
+standard error. Use `--json` in scripts; the text may change.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | The command did what was asked |
+| `0` | It did what you asked |
 | `1` | It failed: a server could not be reached, a tool reported an error, a name does not exist |
-| `2` | It was called wrongly: an unknown command or flag, a missing or malformed argument. Nothing was changed |
-
-A command called wrongly prints the mistake, the command's usage and where its examples are:
-
-```text
-$ tap list --jsno
-tap: list has no flag --jsno. Did you mean --json?
-
-Usage: tap list [--cached] [--json]
-Run "tap help list" for examples.
-```
+| `2` | It was called wrongly, and nothing was changed |
 
 ## List
 
-`tap list` connects to every server and prints how many tools it has, or why it is unavailable:
+`tap list` asks every server for its tools and shows how many it has and what agents are told it is
+for, or why it cannot be used:
 
 ```text
-files   13 tools
-linear  unavailable: needs you to sign in: run "tap auth linear"
-docs    unavailable: its address could not be reached
+$ tap list
+context7  2 tools   up-to-date documentation and code examples for libraries
+github    41 tools  issues, pull requests, repositories
+linear    unavailable: needs you to sign in: run "tap auth linear"
 ```
 
-`tap list --cached` prints the tool lists tap has saved, without starting or asking any server:
-
-```text
-files   13 tools (as last listed; not checked now)
-```
-
-`tap refresh NAME` asks one server for its tools again and saves what it answers; with no name,
-it asks them all.
+`tap list --cached` prints what tap last saw, without asking.
 
 ## Search
 
-The following output is illustrative, for a server named `files` with an `echo` tool:
-
-```sh
-tap search echo --server files
-```
-
 ```text
-files.echo
-  Echo the supplied message.
+$ tap search library docs --limit 1
+context7.query-docs
+  Use this whenever you write code that uses a library, framework, SDK, API, CLI tool, or cloud service, or answer a question about one, even when you are confide…
+(1 more; use other words or a higher --limit)
 ```
 
-Words are matched against a tool's name, its server, its title and description, and its
-parameters. Queries accept at most 4096 bytes and use the first 32 distinct normalized terms;
-scopes over 65536 candidate tools must be narrowed with `--server`. A query that is a tool's name or id finds that tool. Otherwise the tools that hold
-every retained query term are printed, best first, and when none holds them all, the tools that hold any.
-`--server NAME` looks in one server only, and with no query lists that server's tools.
-`--json` shows the input schema too, as the agent gets it:
-
-```sh
-tap search echo --server files --json
-```
-
-```json
-{
-  "query": "echo",
-  "total": 1,
-  "matches": [
-    {
-      "id": "files.echo",
-      "description": "Echo the supplied message.",
-      "inputSchema": {
-        "type": "object",
-        "properties": { "message": { "type": "string" } },
-        "required": ["message"],
-        "$schema": "https://json-schema.org/draft/2020-12/schema"
-      },
-      "schemaLoaded": true
-    }
-  ],
-  "unavailable": [],
-  "catalogs": [
-    { "server": "files", "tools": 13, "source": "live", "observedAt": "2026-10-02T08:00:00Z", "availability": "reachable", "stale": false }
-  ]
-}
-```
-
-`tap search`, like an agent's tap, answers at once from the tool lists tap has saved, without
-starting their servers; `stale: true` marks a match whose server has not answered since. The
-[start setting](settings.md#when-servers-start) changes that. `--refresh` asks the servers first. `tap list` always asks them, so what it prints
-is how things are now. See [How it works](how-it-works.md).
-
-`tap inspect SERVER.TOOL` prints one tool's description and its input and output schemas as
-JSON, asking only the server that has it.
+It prints one line for each tool. `--json` prints exactly what an agent gets, with input schemas.
+`--server NAME` looks in one server only, and lists its tools when there is no query. Like an
+agent, it answers from the lists tap has; `--refresh` asks the servers first.
 
 ## Call
 
-Use the ID and schema returned by `tap search` or `tap inspect`. The tool names below are
-examples, not built-in tap tools.
-
-Give arguments as `key=value` strings, as JSON with `--args`, or both (`key=value` wins).
-Use JSON for numbers, booleans, arrays and objects; `key=value` always supplies a string:
-
 ```sh
-tap call files.echo message=hi
+tap call context7.resolve-library-id libraryName=react query="how do effects work"
 tap call issues.create --args '{"title": "Login fails", "labels": ["bug"]}'
 tap call db.query --args - < query.json
 ```
 
-tap does not expand `~` in tool arguments. For a local path, let your shell expand it:
+`KEY=VALUE` always gives a string. Use `--args` for numbers, booleans, lists and objects. tap does
+not expand `~` in arguments; your shell expands `"$HOME/notes"`.
 
-```sh
-tap call files.read_text_file path="$HOME/notes/todo.md"
-```
-
-With a remote selected, paths must exist on the remote; your shell's `$HOME` still refers to
-the client. Use the remote path explicitly instead.
-
-The tool's text is printed; `--json` prints the downstream result (HTTP uses the SDK's supported
-fields; stdio retains raw response fields). When the tool reports an error, its content is still
-printed, and the command exits 1:
-
-```text
-Input validation error: Invalid arguments for tool echo: message: Invalid input: expected string, received undefined
-tap: files.echo reported an error
-```
+The tool's text is printed; `--json` prints the whole result. When the tool reports an error, its
+text is still printed and the command exits 1.

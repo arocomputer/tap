@@ -18,15 +18,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/fschrhunt/tap/internal/wire"
+	"github.com/arocomputer/tap/internal/files"
+	"github.com/arocomputer/tap/internal/wire"
 	sdk "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -51,7 +49,10 @@ func IsRequiredMessage(msg string) bool { return requiredMessage.MatchString(msg
 // grant is one server's sign-in: the client tap is registered as, where its tokens are
 // renewed, and the token itself. URL binds it to the endpoint it was given for.
 type grant struct {
-	URL          string        `json:"url"`
+	URL string `json:"url"`
+	// Resource is what the tokens are for, as the server names itself. It is empty in a
+	// sign-in saved before tap kept it.
+	Resource     string        `json:"resource,omitempty"`
 	ClientID     string        `json:"clientId"`
 	ClientSecret string        `json:"clientSecret,omitempty"`
 	AuthURL      string        `json:"authUrl"`
@@ -73,19 +74,9 @@ func Path(configPath string) string { return configPath + ".auth.json" }
 // that is not a regular file, is refused: it holds tokens.
 func read(path string) (*store, error) {
 	s := &store{Version: 1, Servers: map[string]*grant{}}
-	st, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cannot read %s", path)
-	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("%s holds sign-in tokens and must be a file only you can read: run \"chmod 600 %s\"", path, path)
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read %s", path)
+	b, err := files.ReadPrivate(path)
+	if err != nil || b == nil {
+		return s, err
 	}
 	if err = json.Unmarshal(b, s); err != nil || s.Version != 1 {
 		return nil, fmt.Errorf("%s is not a sign-in file tap wrote; remove it and run \"tap auth\" again", path)
@@ -104,44 +95,20 @@ func read(path string) (*store, error) {
 // update changes the store under a lock shared by every tap process, and replaces the file
 // atomically with owner-only permissions.
 func update(path string, change func(*store) error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	s, err := read(path)
-	if err != nil {
-		return err
-	}
-	if err = change(s); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".tap-auth-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	if _, err = temp.Write(append(b, '\n')); err == nil {
-		err = temp.Sync()
-	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(temp.Name(), path)
+	return files.Locked(path, func() error {
+		s, err := read(path)
+		if err != nil {
+			return err
+		}
+		if err = change(s); err != nil {
+			return err
+		}
+		b, err := json.MarshalIndent(s, "", "  ")
+		if err != nil {
+			return err
+		}
+		return files.Replace(path, append(b, '\n'))
+	})
 }
 
 // Has reports whether a sign-in is saved for the server at this endpoint.
@@ -232,7 +199,7 @@ func (s *source) Token() (*oauth2.Token, error) {
 			Endpoint: oauth2.Endpoint{AuthURL: g.AuthURL, TokenURL: g.TokenURL, AuthStyle: oauth2.AuthStyle(g.AuthStyle)}}
 		ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), 30*time.Second)
 		defer cancel()
-		renewed, err := cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: g.Token.RefreshToken}).Token()
+		renewed, err := renew(ctx, &cfg, g)
 		if err != nil {
 			return err
 		}
@@ -248,15 +215,38 @@ func (s *source) Token() (*oauth2.Token, error) {
 	return token, nil
 }
 
+// renew exchanges a refresh token for a new access token, naming the resource it is for as the
+// MCP authorization spec asks. The oauth2 package takes extra parameters only in Exchange, so
+// this turns one into a renewal; its empty code counts as none.
+func renew(ctx context.Context, cfg *oauth2.Config, g *grant) (*oauth2.Token, error) {
+	if g.Resource == "" {
+		return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: g.Token.RefreshToken}).Token()
+	}
+	return cfg.Exchange(ctx, "", oauth2.SetAuthURLParam("grant_type", "refresh_token"),
+		oauth2.SetAuthURLParam("refresh_token", g.Token.RefreshToken), oauth2.SetAuthURLParam("resource", g.Resource))
+}
+
 // handler is the non-interactive side: it lends the saved token, and answers a refusal by
 // naming the command that signs in.
 type handler struct {
 	source *source
 }
 
+// newClient returns the client for every OAuth request. Those carry codes, refresh tokens and
+// client secrets, so a redirect is followed only within the origin it came from: anything
+// else would hand them to a host the person never signed in to.
+func newClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if from := via[0].URL; next.URL.Scheme != from.Scheme || next.URL.Host != from.Host || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+}
+
 // Handler returns the OAuth handler for a connection to the named server's endpoint.
 func Handler(configPath, name, endpoint string) sdk.OAuthHandler {
-	return &handler{source: &source{path: Path(configPath), name: name, endpoint: endpoint, client: &http.Client{Timeout: 30 * time.Second}}}
+	return &handler{source: &source{path: Path(configPath), name: name, endpoint: endpoint, client: newClient()}}
 }
 
 func (h *handler) TokenSource(context.Context) (oauth2.TokenSource, error) { return h.source, nil }
@@ -266,6 +256,10 @@ func (h *handler) Authorize(_ context.Context, _ *http.Request, resp *http.Respo
 	_ = resp.Body.Close()
 	return &Required{Server: h.source.name}
 }
+
+// ClientDocument describes tap to providers that look a client up instead of registering it.
+// The website serves it, from public/tap/client.json in arocomputer/www.
+const ClientDocument = "https://aro.computer/tap/client.json"
 
 // Options describe one sign-in.
 type Options struct {
@@ -332,18 +326,22 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 	}
 
 	path := Path(o.ConfigPath)
-	client := &http.Client{Timeout: 30 * time.Second}
-	signedIn := false
+	client := newClient()
+	signedIn, page, resource := false, false, ""
 	config := &sdk.AuthorizationCodeHandlerConfig{
 		RedirectURL:         redirect,
 		RequestRefreshToken: true,
 		Client:              client,
 		AuthorizationCodeFetcher: func(ctx context.Context, args *sdk.AuthorizationArgs) (*sdk.AuthorizationResult, error) {
+			page = true
+			if u, err := url.Parse(args.URL); err == nil {
+				resource = u.Query().Get("resource")
+			}
 			return fetch(ctx, o, args.URL, landed)
 		},
 		NewTokenSource: func(_ context.Context, cfg *oauth2.Config, token *oauth2.Token) (oauth2.TokenSource, error) {
 			err := update(path, func(s *store) error {
-				s.Servers[o.Name] = &grant{URL: o.Endpoint, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, AuthURL: cfg.Endpoint.AuthURL,
+				s.Servers[o.Name] = &grant{URL: o.Endpoint, Resource: resource, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, AuthURL: cfg.Endpoint.AuthURL,
 					TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle), Scopes: cfg.Scopes, Token: token}
 				return nil
 			})
@@ -361,7 +359,7 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 		}
 	} else {
 		config.DynamicClientRegistrationConfig = &sdk.DynamicClientRegistrationConfig{Metadata: &oauthex.ClientRegistrationMetadata{
-			RedirectURIs: []string{redirect}, ClientName: "tap", ClientURI: "https://github.com/fschrhunt/tap",
+			RedirectURIs: []string{redirect}, ClientName: "tap", ClientURI: "https://github.com/arocomputer/tap",
 			GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"},
 			TokenEndpointAuthMethod: "none", SoftwareID: "tap", SoftwareVersion: o.Version,
 		}}
@@ -371,21 +369,33 @@ func Authorize(ctx context.Context, o Options) (*Result, error) {
 	if Has(o.ConfigPath, o.Name, o.Endpoint) {
 		config.InitialTokenSource = &source{path: path, name: o.Name, endpoint: o.Endpoint, client: client}
 	}
-	flow, err := sdk.NewAuthorizationCodeHandler(config)
-	if err != nil {
-		return nil, err
+	connect := func() (*mcp.ClientSession, error) {
+		flow, err := sdk.NewAuthorizationCodeHandler(config)
+		if err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "tap", Version: o.Version}, nil).Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint: o.Endpoint,
+			HTTPClient: &http.Client{
+				Transport:     headers{o.Headers},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			},
+			OAuthHandler:         flow,
+			MaxRetries:           -1,
+			MaxEventSize:         wire.MaxMessageBytes,
+			DisableStandaloneSSE: true,
+		}, nil)
 	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "tap", Version: o.Version}, nil).Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: o.Endpoint,
-		HTTPClient: &http.Client{
-			Transport:     headers{o.Headers},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		OAuthHandler:         flow,
-		MaxRetries:           -1,
-		MaxEventSize:         wire.MaxMessageBytes,
-		DisableStandaloneSSE: true,
-	}, nil)
+	session, err := connect()
+	if err != nil && o.ClientID == "" && unregistered(err) {
+		// Registering works with nearly every provider, whatever port tap listens on. One that
+		// does not take it may look tap's document up; if not, the first refusal says more.
+		config.DynamicClientRegistrationConfig = nil
+		config.ClientIDMetadataDocumentConfig = &sdk.ClientIDMetadataDocumentConfig{URL: ClientDocument}
+		if other, otherErr := connect(); otherErr == nil || page {
+			session, err = other, otherErr
+		}
+	}
 	if err != nil {
 		return nil, explain(err, o)
 	}
@@ -454,6 +464,12 @@ func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return wire.BoundResponse(http.DefaultTransport.RoundTrip(r))
+}
+
+// unregistered reports whether a sign-in failed because the provider would not register tap.
+// The SDK tells only in its text.
+func unregistered(err error) bool {
+	return strings.Contains(err.Error(), "no configured client registration methods") || strings.Contains(err.Error(), "failed to register client")
 }
 
 // explain turns the failures a person can act on into what to do about them.

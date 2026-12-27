@@ -8,141 +8,79 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fschrhunt/tap/internal/wire"
+	"github.com/arocomputer/tap/internal/wire"
 )
 
-// TestConcurrentEdits ensures relay settings and all parallel server additions survive.
-func TestConcurrentEdits(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := SetRemote(path, &Remote{URL: "http://localhost:7777/mcp", TokenEnv: "TOKEN"}); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := Add(path, fmt.Sprint(i), wire.Object{}); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
-	r, err := LoadRemote(path)
-	if err != nil || r == nil || r.TokenEnv != "TOKEN" {
-		t.Fatalf("remote lost: %v %v", r, err)
-	}
-	if err := SetRemote(path, nil); err != nil {
-		t.Fatal(err)
-	}
-	servers, err := Load(path)
-	if err != nil || len(servers) != 20 {
-		t.Fatalf("servers lost: %d %v", len(servers), err)
-	}
-}
-
-// TestNamedRemoteProfilesSelectWithoutDiscardingOthers pins named-target lifecycle.
-func TestNamedRemoteProfilesSelectWithoutDiscardingOthers(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	for name, host := range map[string]string{"home": "home.example", "work": "work.example"} {
-		if err := SaveRemoteProfile(path, name, Remote{URL: "https://" + host, TokenEnv: "REMOTE_TOKEN"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := SelectRemoteProfile(path, "work"); err != nil {
-		t.Fatal(err)
-	}
-	selected, err := LoadRemote(path)
-	if err != nil || selected == nil || selected.URL != "https://work.example/mcp" {
-		t.Fatalf("selected remote = %+v, %v", selected, err)
-	}
-	profiles, err := LoadRemoteProfiles(path)
-	if err != nil || profiles.Selected != "work" || len(profiles.Profiles) != 2 {
-		t.Fatalf("profiles = %+v, %v", profiles, err)
-	}
-	if removed, err := RemoveRemoteProfile(path, "work"); err != nil || !removed {
-		t.Fatalf("remove selected = %v, %v", removed, err)
-	}
-	selected, err = LoadRemote(path)
-	if err != nil || selected != nil {
-		t.Fatalf("selected after removing active profile = %+v, %v", selected, err)
-	}
-	profiles, err = LoadRemoteProfiles(path)
-	if err != nil || len(profiles.Profiles) != 1 || profiles.Profiles["home"].URL != "https://home.example/mcp" {
-		t.Fatalf("remaining profiles = %+v, %v", profiles, err)
-	}
-}
-
-// TestRemoteCredentialSidecarKeepsPairedTokensPrivate pins the paired-secret storage contract.
-func TestRemoteCredentialSidecarKeepsPairedTokensPrivate(t *testing.T) {
+func write(t *testing.T, text string) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "servers.json")
-	if err := SaveRemoteSecret(path, "device-1", "secret-token"); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := LoadRemoteSecret(path, "device-1")
-	if err != nil || got != "secret-token" {
-		t.Fatalf("LoadRemoteSecret = %q, %v", got, err)
-	}
-	info, err := os.Stat(remoteSecretsPath(path))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("secret sidecar mode = %v, %v", info, err)
-	}
-	config, err := os.ReadFile(path)
-	if err == nil || strings.Contains(string(config), "secret-token") {
-		t.Fatalf("token leaked to server config: %s (%v)", config, err)
-	}
+	return path
 }
 
-// TestInvalidConfigFailsClosed protects malformed roots from destructive edits.
-func TestInvalidConfigFailsClosed(t *testing.T) {
-	for _, input := range []string{`[]`, `{"servers":null}`, `{"servers":{"x":null}}`, `{"remote":null}`, `{"remote":{"url":"https://example.com","allowInsecure":"yes"}}`, `{"remote":{"url":"http://example.com"}}`} {
-		t.Run(input, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.json")
-			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := LoadRemote(path); err == nil {
-				t.Fatal("accepted malformed config")
-			}
-			if err := Add(path, "x", wire.Object{}); err == nil {
-				t.Fatal("edited malformed config")
-			}
-			data, _ := os.ReadFile(path)
-			if string(data) != input {
-				t.Fatal("modified malformed config")
+// TestConcurrentEdits pins that edits made at once all survive, with what they do not touch.
+func TestConcurrentEdits(t *testing.T) {
+	path := write(t, `{"note":"mine","servers":{},"settings":{"deadlineMs":7}}`)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if _, err := Put(path, fmt.Sprint("s", i), wire.Object{{Name: "url", Value: "https://example.com"}}); err != nil {
+				t.Error(err)
 			}
 		})
 	}
-}
-
-// TestURLSecurity pins credential-free normalization and explicit insecure consent.
-func TestURLSecurity(t *testing.T) {
-	for _, raw := range []string{"ftp://localhost", "https://u:p@example.com", "https://example.com/mcp?q=secret", "https://example.com/#secret", "https://example.com/other", "http://example.com"} {
-		if _, err := NormalizeURL(raw, false); err == nil {
-			t.Errorf("accepted %s", raw)
-		}
-	}
-	for _, raw := range []string{"http://127.0.0.1:7777", "http://[::1]:7777/", "https://example.com/mcp/"} {
-		if _, err := NormalizeURL(raw, false); err != nil {
-			t.Error(err)
-		}
-	}
-	if got, err := NormalizeURL("http://example.com", true); err != nil || got != "http://example.com/mcp" {
-		t.Fatalf("%s %v", got, err)
+	wg.Wait()
+	f, err := Load(path)
+	raw, _ := os.ReadFile(path)
+	if err != nil || len(f.Servers) != 20 || f.Settings.DeadlineMs != 7 || !strings.Contains(string(raw), `"note": "mine"`) {
+		t.Fatalf("%d servers, %v: %s", len(f.Servers), err, raw)
 	}
 }
 
-// TestMalformedConfigHidesCredentials prevents JSON diagnostic snippets from exposing values.
-func TestMalformedConfigHidesCredentials(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "servers.json")
-	if err := os.WriteFile(path, []byte(`{"headers": credential-do-not-echo}`), 0600); err != nil {
+// TestMalformedConfigIsLeftAlone pins that tap neither uses nor edits a config it cannot read.
+func TestMalformedConfigIsLeftAlone(t *testing.T) {
+	for _, text := range []string{`[]`, `{"servers":null}`, `{"settings":{"deadlineMs":"5"}}`, `{"settings":{"typo":1}}`, `{"pins":"x"}`, `{"selectedRemote":"gone"}`, `{"remote":{"url":"https://example.com","tokenEnv":"T"}}`} {
+		path := write(t, text)
+		if _, err := Load(path); err == nil {
+			t.Errorf("%s was accepted", text)
+		}
+		if _, err := Put(path, "x", wire.Object{{Name: "url", Value: "https://example.com"}}); err == nil {
+			t.Errorf("%s was edited", text)
+		}
+		if raw, _ := os.ReadFile(path); string(raw) != text {
+			t.Errorf("%s became %s", text, raw)
+		}
+	}
+}
+
+// TestRemotes pins a remote's life in the config, and that its token stays out of it.
+func TestRemotes(t *testing.T) {
+	path := write(t, `{"servers":{},"remote":{"url":"https://old.example","tokenEnv":"T"}}`)
+	r := Remote{URL: "https://home.example:8443", Device: "d1", Fingerprint: strings.Repeat("ab", 32)}
+	if err := PutRemote(path, "home", r, "the-token"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Load(path)
-	if err == nil {
-		t.Fatal("accepted invalid JSON")
+	f, err := Load(path)
+	if err != nil || f.Selected != "home" || f.Remotes["home"] != r {
+		t.Fatalf("%+v, %v", f, err)
 	}
-	if strings.Contains(err.Error(), "credential-do-not-echo") {
-		t.Fatal("config error exposed value")
+	if token, err := RemoteToken(path, r); err != nil || token != "the-token" {
+		t.Fatal(token, err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "the-token") {
+		t.Fatal("the token is in the config")
+	}
+	if removed, err := RemoveRemote(path, "home"); err != nil || !removed {
+		t.Fatal(removed, err)
+	}
+	if _, err := RemoteToken(path, r); err == nil {
+		t.Fatal("the token outlived the remote")
+	}
+	for _, bad := range []string{"http://example.com", "https://u:p@example.com", "https://example.com/other", "https://example.com?q=1", "example.com"} {
+		if _, err := RemoteURL(bad); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
 	}
 }

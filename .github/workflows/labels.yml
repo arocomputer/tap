@@ -1,4 +1,4 @@
-name: Labels
+name: labels
 
 # Keeps this repository's labels in line with Aro's shared set and the areas and
 # platforms in .github/labels.json: https://github.com/arocomputer/actions/tree/main/labels
@@ -18,7 +18,6 @@ concurrency:
 
 jobs:
   sync:
-    name: Sync labels
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -28,6 +27,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: arocomputer/actions/labels@14ff3b4e8358b05582c0a540bcf21d06e5ce393f # v1.1.0
+      - uses: arocomputer/actions/labels@25f4bc5f2b54846ec4a08dcb48cedf485f28c238 # labels/v1.0.0
         with:
           token: ${{ github.token }}

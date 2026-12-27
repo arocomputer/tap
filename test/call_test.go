@@ -1,208 +1,234 @@
 package tap_test
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// invokeCall exercises all plugin_call operations without prefixing fixture IDs.
-func invokeCall(h *harness, args map[string]any) map[string]any {
-	h.t.Helper()
-	return h.request("tools/call", map[string]any{"name": "plugin_call", "arguments": args})
-}
-
-// failureCode asserts an actionable gateway failure, not a downstream tool error.
-func failureCode(t *testing.T, r map[string]any, want string) {
-	t.Helper()
+// TestResults pins that a result reaches the agent as the server gave it, with the tool that
+// ran named for hooks, which otherwise see only "call".
+func TestResults(t *testing.T) {
+	h := start(t, map[string]any{"fixture": definition("--result-meta"), "rich": definition("--rich"), "bare": definition("--structured-only")})
+	h.initialize()
+	r := h.call("data", nil)
+	equal(t, r["structuredContent"], map[string]any{"count": 3.0})
+	equal(t, r["_meta"], decode(t, `{"trace":"fixture-result","tap":{"tool":"fixture.data","annotations":{"readOnlyHint":true,"idempotentHint":false}}}`))
+	r = h.call("fail", nil)
 	equal(t, r["isError"], true)
-	equal(t, r["structuredContent"].(map[string]any)["code"], want)
+	equal(t, text(r), "fixture failure")
+	equal(t, h.tool("call", map[string]any{"tool": "rich.data"})["content"], decode(t, `[{"type":"image","data":"AA==","mimeType":"image/png","annotations":{"audience":["user"]},"_meta":{"extra":true}}]`))
+	equal(t, text(h.tool("call", map[string]any{"tool": "bare.data"})), `{"count":3}`)
 }
 
-// TestPreCallValidation refuses invalid input before sending tools/call, without echoing secrets.
-func TestPreCallValidation(t *testing.T) {
+// TestRequestMetadata pins that an agent's own metadata goes on to the server, and the
+// protocol's, which belongs to one connection, does not.
+func TestRequestMetadata(t *testing.T) {
+	h := start(t, map[string]any{"fixture": definition("--request-meta")})
+	h.initialize()
+	r := h.request("tools/call", map[string]any{"_meta": map[string]any{"trace": "agent", "progressToken": "agent-progress"}, "name": "call", "arguments": map[string]any{"tool": "fixture.data"}})
+	equal(t, r["structuredContent"], map[string]any{"trace": "agent"})
+}
+
+// TestLargeNumbers pins that an id too large for a float survives both ways.
+func TestLargeNumbers(t *testing.T) {
+	b := sandbox(t)
+	b.servers(map[string]any{"fixture": definition("--arguments")})
+	contains(t, output(t, b.run("call", "fixture.data", "--args", `{"id":9007199254740993}`, "--json")), `"id": 9007199254740993`)
+}
+
+// TestRefusals pins the calls that never reach a server, and that what the agent sent is not
+// repeated to it, since it may be a secret.
+func TestRefusals(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
-	h := start(t, map[string]any{"fixture": definition("--trace", trace)})
+	limited, broken := definition("--trace", trace), definition("--trace", trace)
+	limited["policy"] = map[string]any{"allow": []string{"*"}, "deny": []string{"echo"}}
+	broken["policy"] = map[string]any{"allow": "echo"}
+	h := start(t, map[string]any{"fixture": definition("--trace", trace), "limited": limited, "broken": broken, "foreign": definition("--remote-schema", "--trace", trace)})
 	h.initialize()
-	r := h.call("echo", map[string]any{"message": []string{"argument-secret"}})
-	failureCode(t, r, "invalid_arguments")
-	text := r["content"].([]any)[0].(map[string]any)["text"].(string)
-	contains(t, text, "/message: expected string")
-	if strings.Contains(text, "argument-secret") {
-		t.Fatal("invalid value leaked")
+	hi := map[string]any{"message": "hi"}
+	refused(t, h.tool("call", map[string]any{"tool": "limited.echo", "arguments": hi}), "not_allowed")
+	contains(t, refused(t, h.tool("call", map[string]any{"tool": "broken.echo", "arguments": hi}), "server_unavailable"), "policy must hold lists of tool names")
+	equal(t, requests(t, trace, "initialize"), 0)
+	message := refused(t, h.call("echo", map[string]any{"message": []string{"argument-secret"}}), "invalid_arguments")
+	contains(t, message, "/message: expected string, received array")
+	contains(t, message, `Its input schema: {`)
+	if strings.Contains(message, "argument-secret") {
+		t.Fatal("the arguments were repeated")
 	}
-	data, _ := os.ReadFile(trace)
-	if strings.Contains(string(data), "tools/call") {
-		t.Fatal("invalid call reached backend")
-	}
-}
-
-// TestRemoteSchemaRefusal never contacts an external schema URL or sends the operation.
-func TestRemoteSchemaRefusal(t *testing.T) {
-	trace := filepath.Join(t.TempDir(), "trace")
-	h := start(t, map[string]any{"fixture": definition("--remote-schema", "--trace", trace)})
-	h.initialize()
-	failureCode(t, h.call("echo", map[string]any{"message": "hi"}), "schema_unavailable")
-	data, _ := os.ReadFile(trace)
-	if strings.Contains(string(data), "tools/call") {
-		t.Fatal("unvalidated call reached backend")
-	}
-}
-
-// TestPolicyDenial enforces deny-over-allow without even starting the target process.
-func TestPolicyDenial(t *testing.T) {
-	trace := filepath.Join(t.TempDir(), "trace")
-	def := definition("--trace", trace)
-	def["policy"] = map[string]any{"allow": []string{"*"}, "deny": []string{"echo"}}
-	h := start(t, map[string]any{"fixture": def})
-	h.initialize()
-	failureCode(t, h.call("echo", map[string]any{"message": "hi"}), "permission_denied")
-	if _, err := os.Stat(trace); !os.IsNotExist(err) {
-		t.Fatal("denied call started the backend")
-	}
-}
-
-// TestMalformedPolicy fails closed instead of treating a mistaken allow rule as unrestricted.
-func TestMalformedPolicy(t *testing.T) {
-	def := definition()
-	def["policy"] = map[string]any{"allow": "echo"}
-	h := start(t, map[string]any{"fixture": def})
-	h.initialize()
-	failureCode(t, h.call("echo", map[string]any{"message": "hi"}), "invalid_policy")
-}
-
-// TestResultInspection pages full retained data, distinguishes null, then releases the reference.
-func TestResultInspection(t *testing.T) {
-	h := start(t, map[string]any{"fixture": definition("--large-result")})
-	h.initialize()
-	r := invokeCall(h, map[string]any{"tool": "fixture.data", "resultMode": "reference"})
-	ref := r["structuredContent"].(map[string]any)["reference"].(string)
-	read := func(args map[string]any) map[string]any {
-		r := invokeCall(h, args)
-		if r["isError"] == true {
-			t.Fatalf("inspect: %v", r)
+	contains(t, refused(t, h.call("echo", nil), "invalid_arguments"), "/message: required field is missing")
+	contains(t, refused(t, h.call("ecko", hi), "unknown_tool"), "fixture.echo")
+	refused(t, h.tool("call", map[string]any{"tool": "nowhere.echo"}), "unknown_server")
+	refused(t, h.tool("call", map[string]any{"tool": "foreign.echo", "arguments": hi}), "schema_unavailable")
+	equal(t, requests(t, trace, "tools/call"), 0)
+	for _, tool := range h.search(map[string]any{"server": "limited"})["tools"].([]any) {
+		if tool.(map[string]any)["id"] == "limited.echo" {
+			t.Fatal("a denied tool was offered")
 		}
-		return decode(t, r["content"].([]any)[0].(map[string]any)["text"].(string)).(map[string]any)
 	}
-	page := read(map[string]any{"operation": "inspect", "reference": ref, "pointer": "/structuredContent/rows", "offset": 10, "limit": 2})
-	equal(t, page["total"], float64(1000))
-	equal(t, page["nextOffset"], float64(12))
-	equal(t, page["value"].([]any)[0].(map[string]any)["index"], float64(10))
-	page = read(map[string]any{"operation": "inspect", "reference": ref, "pointer": "/structuredContent/a~1b~0c"})
-	value, present := page["value"]
-	if !present || value != nil {
-		t.Fatal("JSON null was lost")
-	}
-	read(map[string]any{"operation": "drop", "reference": ref})
-	failureCode(t, invokeCall(h, map[string]any{"operation": "inspect", "reference": ref}), "reference_unavailable")
 }
 
-// TestExplicitReferenceCopy forwards a selected value without requiring model recitation.
-func TestExplicitReferenceCopy(t *testing.T) {
-	h := start(t, map[string]any{"fixture": definition("--large-result")})
-	h.initialize()
-	r := invokeCall(h, map[string]any{"tool": "fixture.data", "resultMode": "reference"})
-	ref := r["structuredContent"].(map[string]any)["reference"].(string)
-	r = invokeCall(h, map[string]any{"tool": "fixture.echo", "argumentRefs": []any{map[string]any{"target": "/message", "reference": ref, "pointer": "/structuredContent/text"}}})
-	equal(t, r["content"].([]any)[0].(map[string]any)["text"], "copied without model recitation")
-}
-
-// TestReferenceFlow requires a source-side grant before transferring data between servers.
-func TestReferenceFlow(t *testing.T) {
-	h := start(t, map[string]any{"fixture": definition("--large-result"), "target": definition()})
-	h.initialize()
-	r := invokeCall(h, map[string]any{"tool": "fixture.data", "resultMode": "reference"})
-	ref := r["structuredContent"].(map[string]any)["reference"].(string)
-	args := map[string]any{"tool": "target.echo", "argumentRefs": []any{map[string]any{"target": "/message", "reference": ref, "pointer": "/structuredContent/text"}}}
-	failureCode(t, invokeCall(h, args), "reference_flow_denied")
-	def := definition("--large-result")
-	def["policy"] = map[string]any{"referenceTo": []string{"target"}}
-	b := &box{t: t, config: h.config}
-	b.write(map[string]any{"servers": map[string]any{"fixture": def, "target": definition()}})
-	r = invokeCall(h, args)
-	equal(t, r["content"].([]any)[0].(map[string]any)["text"], "copied without model recitation")
-}
-
-// TestReferencedError preserves the error flag and makes original failure content retrievable.
-func TestReferencedError(t *testing.T) {
-	h := start(t, nil)
-	h.initialize()
-	r := invokeCall(h, map[string]any{"tool": "fixture.fail", "resultMode": "reference"})
-	equal(t, r["isError"], true)
-	ref := r["structuredContent"].(map[string]any)["reference"].(string)
-	r = invokeCall(h, map[string]any{"operation": "inspect", "reference": ref, "pointer": "/content/0/text"})
-	data := decode(t, r["content"].([]any)[0].(map[string]any)["text"].(string)).(map[string]any)
-	equal(t, data["value"], "fixture failure")
-}
-
-// TestUnknownOutcome never retries an operation that failed after downstream execution.
+// TestUnknownOutcome pins that a call that failed on the way is made once and said to be in doubt.
 func TestUnknownOutcome(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	h := start(t, map[string]any{"fixture": definition("--protocol-error", "--trace", trace)})
 	h.initialize()
-	failureCode(t, h.call("data", nil), "call_outcome_unknown")
-	raw, _ := os.ReadFile(trace)
-	equal(t, strings.Count(string(raw), "tools/call\n"), 1)
+	contains(t, refused(t, h.call("data", nil), "call_outcome_unknown"), "failed after doing the work")
+	equal(t, requests(t, trace, "tools/call"), 1)
 }
 
-// TestConcurrentCalls protects request correlation and shared initialization during a burst.
+// TestConcurrentCalls pins that a burst starts the server once and that every answer goes to
+// the request it is for.
 func TestConcurrentCalls(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	h := start(t, map[string]any{"fixture": definition("--trace", trace)})
 	h.initialize()
 	const count = 16
-	for i := 0; i < count; i++ {
-		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call", "params": map[string]any{"name": "plugin_call", "arguments": map[string]any{"tool": "fixture.echo", "arguments": map[string]any{"message": fmt.Sprint(i)}}}})
-		if _, err := fmt.Fprintln(h.stdin, string(raw)); err != nil {
-			t.Fatal(err)
-		}
+	for i := range count {
+		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call", "params": map[string]any{"name": "call",
+			"arguments": map[string]any{"tool": "fixture.echo", "arguments": map[string]any{"message": fmt.Sprint(i)}}}})
+		fmt.Fprintln(h.stdin, string(raw))
 	}
-	seen := map[int]bool{}
-	timer := time.NewTimer(12 * time.Second)
-	defer timer.Stop()
-	for i := 0; i < count; i++ {
+	seen := map[string]bool{}
+	for range count {
 		select {
 		case msg := <-h.replies:
-			id := int(msg["id"].(float64)) - 100
-			if id < 0 || id >= count || seen[id] {
-				t.Fatalf("bad correlation %v", msg)
-			}
-			seen[id] = true
-			if msg["error"] != nil {
-				t.Fatalf("RPC error: %v", msg)
-			}
-			r := msg["result"].(map[string]any)
-			if r["isError"] == true {
-				t.Fatalf("concurrent call: %v", r)
-			}
-			equal(t, r["content"].([]any)[0].(map[string]any)["text"], fmt.Sprint(id))
-		case <-timer.C:
-			t.Fatal("concurrent calls timed out")
+			answer := text(msg["result"].(map[string]any))
+			equal(t, answer, fmt.Sprint(msg["id"].(float64)-100))
+			seen[answer] = true
+		case <-time.After(12 * time.Second):
+			t.Fatal("timed out")
 		}
 	}
-	raw, _ := os.ReadFile(trace)
-	equal(t, strings.Count(string(raw), "initialize\n"), 1)
+	equal(t, len(seen), count)
+	equal(t, requests(t, trace, "initialize"), 1)
 }
 
-// TestNumericRoundTrip preserves large IDs through inline results, inspection and reference copies.
-func TestNumericRoundTrip(t *testing.T) {
-	h := start(t, map[string]any{"fixture": definition("--numeric")})
+// TestCancelledCall pins that an agent giving up a call reaches the server.
+func TestCancelledCall(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "trace")
+	h := start(t, map[string]any{"fixture": definition("--hang-call", "--trace", trace)})
 	h.initialize()
-	id := json.Number("9007199254740993")
-	r := invokeCall(h, map[string]any{"tool": "fixture.data", "arguments": map[string]any{"id": id}, "resultMode": "reference"})
-	ref := r["structuredContent"].(map[string]any)["reference"].(string)
-	r = invokeCall(h, map[string]any{"operation": "inspect", "reference": ref, "pointer": "/structuredContent/id"})
-	contains(t, r["content"].([]any)[0].(map[string]any)["text"].(string), "9007199254740993")
-	r = invokeCall(h, map[string]any{"tool": "fixture.data", "argumentRefs": []any{map[string]any{"target": "/id", "reference": ref, "pointer": "/structuredContent/id"}}, "resultMode": "reference"})
-	next := r["structuredContent"].(map[string]any)["reference"].(string)
-	r = invokeCall(h, map[string]any{"operation": "inspect", "reference": next, "pointer": "/structuredContent/id"})
-	contains(t, r["content"].([]any)[0].(map[string]any)["text"].(string), "9007199254740993")
-	// The harness decodes structured JSON to float64, so pin inline precision with raw CLI output.
+	fmt.Fprintln(h.stdin, `{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"call","arguments":{"tool":"fixture.data"}}}`)
+	eventually(t, "the call", func() bool { return requests(t, trace, "tools/call") == 1 })
+	fmt.Fprintln(h.stdin, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}`)
+	eventually(t, "the cancellation", func() bool { return requests(t, trace, "gave-up") == 1 })
+}
+
+// TestConfigEditsReachRunningAgents pins that a server removed or changed in the config is so
+// for the next call of an agent that was already using it.
+func TestConfigEditsReachRunningAgents(t *testing.T) {
+	h := start(t, nil)
+	h.initialize()
+	h.call("echo", map[string]any{"message": "start it"})
+	b := &box{t: t, config: h.config}
+	def := definition("--inspect")
+	def["env"] = map[string]any{"MODE": "replacement"}
+	b.servers(map[string]any{"fixture": def})
+	contains(t, text(h.call("echo", map[string]any{"message": ""})), `"mode":"replacement"`)
+	b.servers(map[string]any{})
+	refused(t, h.call("echo", map[string]any{"message": ""}), "unknown_server")
+}
+
+// TestCommandEnvironment pins what a command is given: ~ and ${NAME} expanded, an unset
+// variable empty, and a program found on the PATH the definition sets.
+func TestCommandEnvironment(t *testing.T) {
+	home := t.TempDir()
+	work := filepath.Join(home, "work")
+	if err := os.Mkdir(work, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fixtureBin, filepath.Join(home, "tap-env-fixture")); err != nil {
+		t.Fatal(err)
+	}
 	b := sandbox(t)
-	b.write(map[string]any{"servers": map[string]any{"fixture": definition("--numeric")}})
-	contains(t, output(t, b.run("call", "fixture.data", "--args", `{"id":9007199254740993}`, "--json")), "9007199254740993")
+	b.env = []string{"HOME=" + home, "TAP_TEST_MODE=expanded"}
+	b.servers(map[string]any{"fixture": map[string]any{"command": []string{"tap-env-fixture", "--serve", "--inspect"}, "cwd": "~/work",
+		"env": map[string]any{"MODE": "${TAP_TEST_MODE}:${UNSET_TAP_TEST}", "PATH": home}}})
+	got := decode(t, output(t, b.run("call", "fixture.echo", "message="))).(map[string]any)
+	real, _ := filepath.EvalSymlinks(work)
+	equal(t, got["cwd"], real)
+	equal(t, got["mode"], "expanded:")
+}
+
+// TestHTTPServer pins the headers a server at an address is sent.
+func TestHTTPServer(t *testing.T) {
+	cmd := exec.Command(fixtureBin, "--serve", "--http", "--expect-header", "X-Test=expanded:", "--expect-header", "Authorization=Bearer test-token")
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stdin.Close(); cmd.Wait() })
+	scanner := bufio.NewScanner(stdout)
+	if !scanner.Scan() {
+		t.Fatal("the fixture did not say its address")
+	}
+	b := sandbox(t)
+	b.env = []string{"TAP_TEST_HEADER=expanded", "TAP_TEST_TOKEN=test-token"}
+	b.servers(map[string]any{"fixture": map[string]any{"url": scanner.Text(), "headers": map[string]any{"X-Test": "${TAP_TEST_HEADER}:${UNSET_TAP_TEST}"}, "bearerTokenEnv": "TAP_TEST_TOKEN"}})
+	equal(t, output(t, b.run("call", "fixture.echo", "message=over HTTP")), "over HTTP")
+	b.env = nil
+	contains(t, b.run("call", "fixture.echo", "message=").stderr, "needs you to sign in")
+}
+
+// TestModernServer pins that a server that has dropped the old handshake is spoken to in the
+// new revision.
+func TestModernServer(t *testing.T) {
+	b := sandbox(t)
+	b.servers(map[string]any{"fixture": definition("--modern-only")})
+	equal(t, output(t, b.run("call", "fixture.echo", "message=new")), "new")
+}
+
+// TestIdleServerStops pins that an unused server is stopped, that a search does not start it
+// again, and that a call does.
+func TestIdleServerStops(t *testing.T) {
+	dir := t.TempDir()
+	trace, closed := filepath.Join(dir, "trace"), filepath.Join(dir, "closed")
+	def := definition("--trace", trace, "--exit-file", closed)
+	def["idleTimeoutMs"] = 100
+	h := start(t, map[string]any{"fixture": def})
+	h.initialize()
+	h.call("data", nil)
+	eventually(t, "the server stops", func() bool { _, err := os.Stat(closed); return err == nil })
+	h.search(map[string]any{"server": "fixture"})
+	equal(t, requests(t, trace, "initialize"), 1)
+	h.call("data", nil)
+	equal(t, requests(t, trace, "initialize"), 2)
+}
+
+// TestEndOfInput pins that tap ends when the agent does, with every server, even during a call.
+func TestEndOfInput(t *testing.T) {
+	dir := t.TempDir()
+	trace, closed := filepath.Join(dir, "trace"), filepath.Join(dir, "closed")
+	h := start(t, map[string]any{"fixture": definition("--hang-call", "--trace", trace, "--exit-file", closed)})
+	h.initialize()
+	fmt.Fprintln(h.stdin, `{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"call","arguments":{"tool":"fixture.data"}}}`)
+	eventually(t, "the call", func() bool { return requests(t, trace, "tools/call") == 1 })
+	h.close()
+	eventually(t, "the server stops", func() bool { _, err := os.Stat(closed); return err == nil })
+}
+
+// TestCallLog pins that the log names what was called and never what with.
+func TestCallLog(t *testing.T) {
+	h := startRoot(t, map[string]any{"servers": map[string]any{"fixture": definition()}, "settings": map[string]any{"callLog": true}})
+	h.initialize()
+	h.call("echo", map[string]any{"message": "a-secret"})
+	h.call("fail", nil)
+	raw, err := os.ReadFile(h.config + ".calls.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	first, second := decode(t, lines[0]).(map[string]any), decode(t, lines[1]).(map[string]any)
+	equal(t, []any{first["tool"], first["client"], first["outcome"], second["outcome"]}, []any{"fixture.echo", "test", "ok", "tool_error"})
+	if strings.Contains(string(raw), "a-secret") {
+		t.Fatal("an argument was logged")
+	}
 }

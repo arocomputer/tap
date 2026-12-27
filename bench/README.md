@@ -1,84 +1,41 @@
-# Evaluating tap
+# Benchmark
 
-Optimize **correct task completion per dollar and per second**, not just the initial tool catalog.
-These tools run locally without API keys or paid model calls. LazyMCP is not a tap dependency;
-competitors should run separately as pinned benchmark baselines.
-
-## Retrieval
+This measures how well `search` finds the right tool, and how fast. It runs offline.
 
 ```sh
-go run ./cmd/bench --method legacy
-go run ./cmd/bench --method tap
-go run ./cmd/bench --input heldout.json --rankings rankings.json
-go test ./internal/discovery -run '^$' -bench . -benchmem
+go run ./cmd/bench --method tap                                   # tap's search
+go run ./cmd/bench --method legacy                                # what tap used before
+go run ./cmd/bench --input corpus.json --rankings rankings.json   # someone else's rankings
+go test ./internal/discovery -run '^$' -bench . -benchmem         # ranking speed by catalog size
+go test ./test -run '^$' -bench '^BenchmarkDiscoveryCall$'        # a search and a call, end to end
 ```
 
-`corpus.json` freezes 20 illustrative tools, 24 positive queries and two absent-capability queries.
-It includes provider collisions, filler, schema-only vocabulary, spelling, Spanish text and
-semantic-only cases. It is a **development dataset**, not an independent test or competitor
-leaderboard. Do not tune against an external held-out corpus and then call it held out.
+## The corpus
 
-Tools have `id`, `server` and a complete MCP `definition`; queries have `query` and `accept`, a
-list of acceptable ids. An empty accept list means no capability should be returned. An alternative
-solution is not a failure merely because it uses a different valid tool.
+`corpus.json` has 20 tools and 26 queries, two of which no tool answers. It covers tools with the
+same name in two services, filler words, words found only in schemas, misspellings and Spanish. tap's
+search puts the right tool first in 23 of the 24 that have one; the old one did in 15. It misses
+"notify the team", which shares no word with the tool that does it.
 
-Recorded rankings are a JSON object mapping each exact query to its ordered tool ids. Missing
-queries, duplicate ids and unknown ids are rejected. The comparator reports recall@1/5/8, mean
-reciprocal rank, absent-capability correctness and full top-eight definition **bytes**. Bytes are
-not token counts, and definition bytes alone do not include disclosure/agent-loop overhead.
-Recorded rankings have no invented latency measurements. Native retrieval timing measures
-ranking directly over the supplied catalogs; tap does not build a retrieval index.
-`BenchmarkRank` measures query cost at several catalog sizes.
+The corpus was written along with tap's search, so it shows when a change makes search worse. It
+does not show how tap compares with anything else.
 
-Measure the real gateway and backend subprocesses separately from ranking:
+Tools have an `id`, a `server` and their MCP `definition`. Queries have the `query` and `accept`, the
+ids that answer it; an empty list means nothing should be found. Rankings are a JSON object from
+each query to the ids in order. The report gives recall at 1, 5 and 8, mean reciprocal rank, how
+often nothing was rightly found, and the bytes of the first eight definitions.
 
-```sh
-GOPROXY=off GOSUMDB=off go test ./test -run '^$' \
-  -bench '^BenchmarkDiscoveryCall$' -benchtime=20x -count=5
-```
+## Speed
 
-Each operation discovers the fixture's echo tool, calls its returned ID and checks
-the exact answer. `cold` includes gateway startup, MCP negotiation, backend startup,
-discovery and the call, with disk metadata removed before each sample. `warm` reuses
-both processes after an untimed successful operation. Builds, config creation, cache
-removal and shutdown are untimed; client JSON handling and checks are timed. Go's
-`ns/op` is a mean; `-count` repeats the measurement, not a p95 estimate. This tiny
-local fixture measures relay overhead, not live integrations, agent quality, memory
-or OS filesystem-cache coldness. Keep Go version, hardware and race mode fixed.
-Run timings without concurrent builds or tests; background load can dominate this fixture.
+`BenchmarkDiscoveryCall` searches for the fixture's tool, calls it and checks the answer. `cold`
+includes starting tap and the server; `warm` uses both again. It measures tap's own overhead, not
+a real server's.
 
-The initial development baseline had 62.5% recall@1/5/8. Field-weighted search reached 95.8% on this
-same set (23/24), while preserving the two absent cases. It still misses “notify the team”: no
-semantic model is present. These figures demonstrate a local regression baseline, **not** a win
-against LazyMCP, ToolHive, MCPProxy, Speakeasy, native tool search, or Code Mode.
+## Agent runs
 
-For larger evaluation, collect pinned authentic MCP definitions and independently labeled queries.
-[MCP-Zero](https://github.com/xfey/MCP-Zero) offers a larger discovery dataset;
-[MCP-Atlas](https://github.com/scaleapi/mcp-atlas) and
-[MCP-Bench](https://github.com/Accenture/mcp-bench) offer real task suites. Check licenses, schema
-differences, live-service drift and judge limitations before adapting them. Synthetic queries
-generated from descriptions alone tend to overstate retrieval quality.
-
-## Agent task runs
-
-Run the same agent/model against direct tools, current tap, original tap, hierarchical discovery,
-hybrid retrieval and Code Mode where their execution semantics permit a fair comparison. Use the
-same user task, environment snapshot, tool catalogs, model settings and total resource budgets.
-Pin versions, randomize system ordering, restore task state, repeat trials and verify outcomes.
-Use deterministic state verifiers for writes; a claimed successful answer is not sufficient.
-
-The external harness must record **actual** provider token usage and cost, including cached token
-pricing and failed attempts. It must also include real agent-loop latency, searches, retries,
-backend starts and process-tree RSS (including children). This repository does not ship a provider
-agent harness or independently judge those outcomes.
-
-Evaluate recorded runs without spending further credits:
-
-```sh
-go run ./cmd/bench --runs runs.json
-```
-
-The file is an array of records:
+`go run ./cmd/bench --runs runs.json` summarizes runs of an agent that something else recorded: one
+line for each system and model, with success rate, cost per success, latency and calls. It refuses
+runs whose tasks, settings or budgets do not match across systems.
 
 ```json
 [
@@ -105,37 +62,5 @@ The file is an array of records:
 ]
 ```
 
-These values are an example, **not measurements**. `verified` is the external verifier's assertion,
-not validation performed by bench. Missing outcomes/usage, negative measurements, duplicate
-runs and unmatched task/trial/environment/budget/model settings across systems are rejected.
-Reports are grouped by system/model. Cost per success includes money spent on unsuccessful runs;
-if none succeeds it is null, not a misleading zero. Latency is reported across successes and
-failures, so timeout policies must be matched.
-
-Publish traces and verifier evidence, failures by category, pinned versions, sample size and
-uncertainty alongside any claims. Bootstrap paired differences by task rather than treating
-repeated trials as independent examples. No confidence interval or winner is inferred by this
-simple evaluator. Do not hide regressions on small catalogs behind a large-catalog average.
-
-## Runtime and failure coverage
-
-```sh
-go test ./...
-TAP_TEST_RACE=1 go test -race ./...
-go vet ./...
-gofmt -l .
-```
-
-Tests use temporary `TAP_CONFIG` and cache paths, local stdio/HTTP fixtures and no personal servers.
-`TAP_TEST_RACE=1` also race-builds the gateway and fixture subprocesses, not only the test harness.
-Black-box tests cover cold scoping, cross-process metadata reuse, credential changes, stale
-metadata, notifications, pagination, config replacement, idle restart, concurrency, local schema
-rejection, denied operations, unknown write outcomes and reference transfers. Unit tests protect
-numeric precision, expiry and retention overflow.
-
-Still required before a broad competitive claim: real multi-model agent runs, independent
-large-catalog retrieval, calibrated absent-tool tests, adversarial metadata and permission tests,
-whole-process-tree startup/memory measurements, and matched Code Mode workflows. Embedding-based
-retrieval and arbitrary code execution are not implemented by tap; adding them should be
-justified by these measurements rather than feature parity alone. OAuth sign-in is supported
-for downstream HTTP servers; it is not a retrieval method or part of the offline benchmark.
+The values are an example, not measurements. `verified` means that something other than the agent
+checked the outcome.

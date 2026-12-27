@@ -8,352 +8,225 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
-	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+	"unicode"
+
+	"github.com/arocomputer/tap/internal/files"
 )
 
-const pairingService = "_tap._tcp"
+const (
+	// Execution devices use the servers; admin devices also change them and sign in to them.
+	Execution = "execution"
+	Admin     = "admin"
 
-type deviceRecord struct {
+	maxDevices = 64
+	// maxGuesses bounds the wrong codes one run of the host takes.
+	maxGuesses = 20
+	codeLife   = 15 * time.Minute
+)
+
+// Device is one paired machine. The host keeps only a hash of its token.
+type Device struct {
+	ID        string    `json:"-"`
 	Name      string    `json:"name"`
 	Role      string    `json:"role"`
 	TokenHash string    `json:"tokenHash"`
 	AddedAt   time.Time `json:"addedAt"`
 }
 
-type deviceRegistry struct {
-	Devices map[string]deviceRecord `json:"devices"`
+type deviceFile struct {
+	Devices map[string]Device `json:"devices"`
 }
 
-// Device is the safe, printable information about one paired client.
-type Device struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	Role    string    `json:"role"`
-	AddedAt time.Time `json:"addedAt"`
-}
+func devicesPath(path string) string { return path + ".devices.json" }
 
-// deviceManager pins the host identity and issues revocable per-device credentials.
-type deviceManager struct {
-	path        string
-	cert        tls.Certificate
-	id          string
-	fingerprint string
-	name        string
-	adminCode   string
-	execCode    string
-	expires     time.Time
-	mu          sync.Mutex
-	registry    deviceRegistry
-	badAttempts int
-	adminUsed   bool
-	execUsed    bool
-}
-
-func newDeviceManager(path, certFile, keyFile string) (*deviceManager, error) {
-	var cert tls.Certificate
-	var err error
-	if certFile != "" {
-		cert, err = tls.LoadX509KeyPair(certFile, keyFile)
-	} else {
-		cert, err = loadOrCreateIdentity(path)
-	}
+func readDevices(path string) (*deviceFile, error) {
+	f := &deviceFile{}
+	b, err := files.ReadPrivate(devicesPath(path))
 	if err != nil {
-		return nil, fmt.Errorf("cannot load remote device identity")
-	}
-	if len(cert.Certificate) == 0 {
-		return nil, fmt.Errorf("remote identity has no certificate")
-	}
-	parsed, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, fmt.Errorf("invalid remote device identity")
-	}
-	fingerprint := sha256.Sum256(parsed.Raw)
-	host, _ := os.Hostname()
-	if host == "" {
-		host = "tap"
-	}
-	m := &deviceManager{path: path, cert: cert, fingerprint: hex.EncodeToString(fingerprint[:]), id: hex.EncodeToString(fingerprint[:8]), name: host,
-		expires: time.Now().Add(15 * time.Minute)}
-	if m.adminCode, err = pairingCode(); err != nil {
-		return nil, fmt.Errorf("cannot prepare remote pairing")
-	}
-	if m.execCode, err = pairingCode(); err != nil {
-		return nil, fmt.Errorf("cannot prepare remote pairing")
-	}
-	if err = m.reload(); err != nil {
 		return nil, err
 	}
-	return m, nil
-}
-
-func pairingCode() (string, error) {
-	b := make([]byte, 12)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+	if b != nil && json.Unmarshal(b, f) != nil {
+		return nil, fmt.Errorf("%s is damaged; remove it and pair the devices again", devicesPath(path))
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	if f.Devices == nil {
+		f.Devices = map[string]Device{}
+	}
+	return f, nil
 }
 
-func loadOrCreateIdentity(path string) (tls.Certificate, error) {
-	certPath, keyPath := path+".device.crt", path+".device.key"
-	for _, file := range []string{certPath, keyPath} {
-		if info, err := os.Lstat(file); err == nil {
-			if !info.Mode().IsRegular() || (file == keyPath && info.Mode().Perm()&0077 != 0) {
-				return tls.Certificate{}, fmt.Errorf("device identity files must be regular and the private key owner-only")
-			}
-		} else if !os.IsNotExist(err) {
-			return tls.Certificate{}, fmt.Errorf("cannot inspect device identity")
+func editDevices(path string, change func(map[string]Device) error) error {
+	return files.Locked(devicesPath(path), func() error {
+		f, err := readDevices(path)
+		if err != nil {
+			return err
 		}
-	}
-	cert, certErr := os.ReadFile(certPath)
-	key, keyErr := os.ReadFile(keyPath)
-	if certErr == nil && keyErr == nil {
-		return tls.X509KeyPair(cert, key)
-	}
-	if !os.IsNotExist(certErr) || !os.IsNotExist(keyErr) {
-		return tls.Certificate{}, fmt.Errorf("cannot read device identity")
-	}
-	pub, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	serialBytes := make([]byte, 16)
-	if _, err := rand.Read(serialBytes); err != nil {
-		return tls.Certificate{}, err
-	}
-	serial := new(big.Int).SetBytes(serialBytes)
-	template := x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "tap remote"}, NotBefore: time.Now().Add(-time.Hour),
-		NotAfter: time.Now().AddDate(10, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true, DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}}
-	der, err := x509.CreateCertificate(rand.Reader, &template, &template, pub, private)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyBytes, err := x509.MarshalPKCS8PrivateKey(private)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes})
-	if err = os.MkdirAll(filepath.Dir(certPath), 0700); err != nil {
-		return tls.Certificate{}, err
-	}
-	if err = writeExclusive(certPath, certPEM); err != nil {
-		return tls.Certificate{}, err
-	}
-	if err = writeExclusive(keyPath, keyPEM); err != nil {
-		_ = os.Remove(certPath)
-		return tls.Certificate{}, err
-	}
-	return tls.X509KeyPair(certPEM, keyPEM)
+		if err = change(f.Devices); err != nil {
+			return err
+		}
+		b, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
+		return files.Replace(devicesPath(path), append(b, '\n'))
+	})
 }
 
-func writeExclusive(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+// Devices lists the machines paired with this one, by name.
+func Devices(path string) ([]Device, error) {
+	f, err := readDevices(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
+	out := []Device{}
+	for id, device := range f.Devices {
+		device.ID = id
+		out = append(out, device)
 	}
-	closeErr := f.Close()
-	if err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return closeErr
+	slices.SortFunc(out, func(a, b Device) int { return strings.Compare(a.Name+a.ID, b.Name+b.ID) })
+	return out, nil
 }
 
-func (m *deviceManager) registryPath() string { return m.path + ".devices.json" }
-
-func (m *deviceManager) reload() error {
-	file := m.registryPath()
-	info, err := os.Lstat(file)
-	if os.IsNotExist(err) {
-		m.registry = deviceRegistry{Devices: map[string]deviceRecord{}}
+// Revoke forgets a device, whose next request is then refused, and reports whether it was there.
+func Revoke(path, id string) (revoked bool, err error) {
+	err = editDevices(path, func(devices map[string]Device) error {
+		_, revoked = devices[id]
+		delete(devices, id)
 		return nil
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return fmt.Errorf("remote device registry must be an owner-only regular file")
-	}
-	b, err := os.ReadFile(file)
-	var registry deviceRegistry
-	if err != nil || json.Unmarshal(b, &registry) != nil || registry.Devices == nil {
-		return fmt.Errorf("cannot read remote device registry")
-	}
-	m.registry = registry
-	return nil
+	})
+	return revoked, err
 }
 
-func (m *deviceManager) role(token string) string {
-	if token == "" {
+// role gives what a token's device may do, or nothing for a token that is not known. The file
+// is read every time, so revoking a device takes effect at once.
+func role(path, token string) string {
+	f, err := readDevices(path)
+	if err != nil || token == "" {
 		return ""
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.reload() != nil {
-		return ""
-	}
-	hash := sha256.Sum256([]byte(token))
-	encoded := hex.EncodeToString(hash[:])
-	for _, device := range m.registry.Devices {
-		if subtle.ConstantTimeCompare([]byte(encoded), []byte(device.TokenHash)) == 1 {
+	for _, device := range f.Devices {
+		if subtle.ConstantTimeCompare([]byte(hash(token)), []byte(device.TokenHash)) == 1 {
 			return device.Role
 		}
 	}
 	return ""
 }
 
-func (m *deviceManager) enroll(code, name, role string) (string, string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if time.Now().After(m.expires) || (role != "admin" && role != "execution") {
-		return "", "", fmt.Errorf("pairing code expired or invalid")
-	}
-	want := m.execCode
-	used := &m.execUsed
-	if role == "admin" {
-		want = m.adminCode
-		used = &m.adminUsed
-	}
-	if *used {
-		return "", "", fmt.Errorf("pairing code was already used")
+func hash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// codes are the pairing codes of one run of the host: one for each role, good for one device
+// and a short while.
+type codes struct {
+	path    string
+	mu      sync.Mutex
+	byRole  map[string]string
+	expires time.Time
+	guesses int
+}
+
+func newCodes(path string) *codes {
+	return &codes{path: path, byRole: map[string]string{Admin: rand.Text(), Execution: rand.Text()}, expires: time.Now().Add(codeLife)}
+}
+
+// enroll trades a code for a device's id and token. A code is spent only once it has enrolled a
+// device, so a refused name can be corrected.
+func (c *codes) enroll(code, name, role string) (id, token string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	want := c.byRole[role]
+	if want == "" || time.Now().After(c.expires) || c.guesses >= maxGuesses {
+		return "", "", errors.New("there is no such pairing code any more")
 	}
 	if subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
-		m.badAttempts++
-		return "", "", fmt.Errorf("pairing code is incorrect")
+		c.guesses++
+		return "", "", errors.New("the pairing code is wrong")
 	}
-	if m.badAttempts >= 20 || len(m.registry.Devices) >= 64 {
-		return "", "", fmt.Errorf("pairing is temporarily unavailable")
+	if name = strings.TrimSpace(name); name == "" || len(name) > 80 || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", "", errors.New("a device's name is 1 to 80 characters")
 	}
-	*used = true
-	for _, char := range name {
-		if char < 0x20 || char == 0x7f {
-			return "", "", fmt.Errorf("invalid device name")
+	id, token = rand.Text()[:12], rand.Text()+rand.Text()
+	err = editDevices(c.path, func(devices map[string]Device) error {
+		if len(devices) >= maxDevices {
+			return fmt.Errorf("at most %d devices can be paired; revoke one first", maxDevices)
 		}
-	}
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 80 {
-		return "", "", fmt.Errorf("device name must be 1 to 80 characters")
-	}
-	idBytes := make([]byte, 9)
-	tokenBytes := make([]byte, 32)
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", "", err
-	}
-	if _, err := rand.Read(tokenBytes); err != nil {
-		return "", "", err
-	}
-	id := base64.RawURLEncoding.EncodeToString(idBytes)
-	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
-	hash := sha256.Sum256([]byte(token))
-	var registry deviceRegistry
-	err := updateRegistry(m.registryPath(), func(current *deviceRegistry) error {
-		if len(current.Devices) >= 64 {
-			return fmt.Errorf("remote device limit reached")
-		}
-		current.Devices[id] = deviceRecord{Name: name, Role: role, TokenHash: hex.EncodeToString(hash[:]), AddedAt: time.Now().UTC()}
-		registry = *current
+		devices[id] = Device{Name: name, Role: role, TokenHash: hash(token), AddedAt: time.Now().UTC()}
 		return nil
 	})
 	if err != nil {
 		return "", "", err
 	}
-	m.registry = registry
+	delete(c.byRole, role)
 	return id, token, nil
 }
 
-func updateRegistry(path string, change func(*deviceRegistry) error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("cannot protect remote device registry")
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return fmt.Errorf("cannot lock remote device registry")
-	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("cannot lock remote device registry")
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	registry := deviceRegistry{Devices: map[string]deviceRecord{}}
-	if info, statErr := os.Lstat(path); statErr == nil {
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return fmt.Errorf("remote device registry must be an owner-only regular file")
+// identity gives the certificate this machine shows: the one from the files given, or its own,
+// made on first use. Devices trust exactly that certificate, so it must outlive restarts.
+func identity(path, certFile, keyFile string) (tls.Certificate, error) {
+	if certFile != "" || keyFile != "" {
+		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			return cert, errors.New("cannot use the certificate in --tls-cert and --tls-key")
 		}
-		b, readErr := os.ReadFile(path)
-		if readErr != nil || json.Unmarshal(b, &registry) != nil || registry.Devices == nil {
-			return fmt.Errorf("cannot read remote device registry")
+		return cert, nil
+	}
+	certPath, keyPath := path+".device.crt", path+".device.key"
+	var cert tls.Certificate
+	err := files.Locked(keyPath, func() error {
+		key, err := files.ReadPrivate(keyPath)
+		if err != nil {
+			return err
 		}
-	} else if !os.IsNotExist(statErr) {
-		return fmt.Errorf("cannot inspect remote device registry")
-	}
-	if err := change(&registry); err != nil {
-		return err
-	}
-	b, err := json.Marshal(registry)
-	if err != nil {
-		return fmt.Errorf("cannot encode remote device registry")
-	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".tap-devices-*.tmp")
-	if err != nil {
-		return fmt.Errorf("cannot write remote device registry")
-	}
-	defer os.Remove(temp.Name())
-	if err = temp.Chmod(0600); err == nil {
-		_, err = temp.Write(append(b, '\n'))
-	}
-	if err == nil {
-		err = temp.Sync()
-	}
-	closeErr := temp.Close()
-	if err != nil || closeErr != nil {
-		return fmt.Errorf("cannot write remote device registry")
-	}
-	if err = os.Rename(temp.Name(), path); err != nil {
-		return fmt.Errorf("cannot save remote device registry")
-	}
-	return nil
-}
-
-// PairedDevices lists clients enrolled on this serving machine without exposing credentials.
-func PairedDevices(path string) ([]Device, error) {
-	m := &deviceManager{path: path}
-	if err := m.reload(); err != nil {
-		return nil, err
-	}
-	out := make([]Device, 0, len(m.registry.Devices))
-	for id, device := range m.registry.Devices {
-		out = append(out, Device{ID: id, Name: device.Name, Role: device.Role, AddedAt: device.AddedAt})
-	}
-	slices.SortFunc(out, func(a, b Device) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
-}
-
-// RevokeDevice removes a paired client's credential so its next request is rejected.
-func RevokeDevice(path, id string) (bool, error) {
-	revoked := false
-	err := updateRegistry(path+".devices.json", func(registry *deviceRegistry) error {
-		if _, ok := registry.Devices[id]; ok {
-			delete(registry.Devices, id)
-			revoked = true
+		if key == nil {
+			if key, err = newIdentity(certPath, keyPath); err != nil {
+				return err
+			}
+		}
+		public, err := os.ReadFile(certPath)
+		if err != nil {
+			return fmt.Errorf("cannot read %s", certPath)
+		}
+		if cert, err = tls.X509KeyPair(public, key); err != nil {
+			return fmt.Errorf("%s and %s do not belong together; remove both and pair the devices again", certPath, keyPath)
 		}
 		return nil
 	})
-	return revoked, err
+	return cert, err
 }
 
-func (m *deviceManager) certificate() tls.Certificate { return m.cert }
+func newIdentity(certPath, keyPath string) (key []byte, err error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial := make([]byte, 16)
+	_, _ = rand.Read(serial)
+	template := x509.Certificate{SerialNumber: new(big.Int).SetBytes(serial), Subject: pkix.Name{CommonName: "tap remote"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(10, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, DNSNames: []string{"localhost"}}
+	cert, err := x509.CreateCertificate(rand.Reader, &template, &template, public, private)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		return nil, err
+	}
+	key = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded})
+	if err = files.Replace(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})); err != nil {
+		return nil, err
+	}
+	return key, files.Replace(keyPath, key)
+}

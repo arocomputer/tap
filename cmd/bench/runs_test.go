@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/fschrhunt/tap/internal/discovery"
-	"github.com/fschrhunt/tap/internal/wire"
+	"github.com/arocomputer/tap/internal/discovery"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"testing"
 )
 
@@ -41,7 +41,7 @@ func TestMatchedRuns(t *testing.T) {
 
 // TestLegacyMissingMetadata freezes absent title/description behavior rather than coercing null.
 func TestLegacyMissingMetadata(t *testing.T) {
-	tools := []discovery.Tool{{ID: "files.read", Server: "files", Definition: wire.Object{{Name: "name", Value: "read"}}}}
+	tools := []discovery.Tool{{ID: "files.read", Server: "files", Definition: &mcp.Tool{Name: "read"}}}
 	if got := legacy(tools, "null"); len(got) != 0 {
 		t.Fatalf("absent metadata became searchable: %v", got)
 	}

@@ -2,13 +2,13 @@
 # Installs tap from its GitHub release: the archive for this computer, checked against the
 # release's checksums, into ~/.local/bin (or $TAP_INSTALL_DIR). Run it again to update.
 #
-#   curl -fsSL https://get.fschrhunt.com/tap/install.sh | sh
-#   curl -fsSL https://get.fschrhunt.com/tap/install.sh | sh -s -- --version v1.0.0
+#   curl -fsSL https://get.aro.computer/tap/install.sh | sh
+#   curl -fsSL https://get.aro.computer/tap/install.sh | sh -s -- --version v1.0.0
 #
-# $TAP_RELEASES replaces https://get.fschrhunt.com/tap, for testing.
+# $TAP_RELEASES replaces https://get.aro.computer/tap, for testing.
 set -eu
 
-releases=${TAP_RELEASES:-https://get.fschrhunt.com/tap}
+releases=${TAP_RELEASES:-https://get.aro.computer/tap}
 dir=${TAP_INSTALL_DIR:-$HOME/.local/bin}
 version=${TAP_VERSION:-}
 

@@ -1,10 +1,10 @@
-name: Report
+name: report
 
 # Keeps one issue open while a workflow below is failing on main, and closes it once
 # that workflow passes again. Add a workflow here when it should be watched.
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] -- runs trusted default-branch code and reads only run metadata
-    workflows: [CI]
+    workflows: [ci]
     types: [completed]
 
 permissions: {}
@@ -15,13 +15,14 @@ concurrency:
 
 jobs:
   report:
-    name: Report failures
+    # The action ignores pull request runs, so don't start a runner for them.
+    if: github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
       issues: write
     steps:
-      - uses: arocomputer/actions/report@14ff3b4e8358b05582c0a540bcf21d06e5ce393f # v1.1.0
+      - uses: arocomputer/actions/report@a36d21a312694625a5b2d8427721a049143c7e84 # report/v1.0.0
         with:
           token: ${{ github.token }}

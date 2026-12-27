@@ -1,4 +1,4 @@
-name: CI
+name: ci
 
 on:
   workflow_dispatch:
@@ -13,28 +13,103 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Pull requests only read these caches. A run on main saves one when Go, go.mod or go.sum changes.
+env:
+  GO_CACHE: |
+    ~/.cache/go-build
+    ~/Library/Caches/go-build
+    ~/go/pkg/mod
+
 jobs:
-  Linux:
-    name: Linux
+  # Whether the change touches anything the checks read. Prose, images and
+  # repository settings don't, so linux and macos are skipped for them. Go builds,
+  # vets and formats every folder, so a Go file is code wherever it is. A path no
+  # rule matches, or a run by hand, runs both.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - id: plan
+        uses: arocomputer/actions/plan@58d8dd137eafb8c6a8a076e2b16f43e65592d3f1 # plan/v1.0.0
+        with:
+          rules: |
+            code: *.go .github/workflows/ci.yml
+            none: docs/* assets/* .github/* .githooks/*
+            none: README.md AGENTS.md CLAUDE.md CHANGELOG.md CONTRIBUTING.md SECURITY.md
+
+  linux:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).code
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
       - run: ./x check
-  macOS:
-    name: macOS
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+  # Everything ./x check runs except the formatting check and the release
+  # archives, which come out the same on Linux, where releases are built.
+  macos:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).code
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-      - run: ./x check
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - run: ./x lint
+      - run: ./x build
+      - run: ./x test -race ./...
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The one check main's ruleset requires. It passes only when every job the
+  # change calls for passed, and the rest were skipped by plan.
+  gate:
+    name: ci
+    if: always()
+    needs: [plan, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: arocomputer/actions/gate@0c465be85be491f9e554bf006414c4132ce57a6b # gate/v1.0.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          jobs: |
+            linux: code
+            macos: code

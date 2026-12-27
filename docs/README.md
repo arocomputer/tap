@@ -1,19 +1,15 @@
 # tap docs
 
-tap is one MCP server that stands in for all of yours. Your agent loads two tools instead of every
-tool from every server, and finds the rest when it needs them.
+tap is one MCP server that stands in for all of yours. Servers are set up and signed in to once,
+and each agent loads two tools instead of all of theirs.
 
 | Page | What it covers |
 | --- | --- |
-| [Install](install.md) | Getting tap, and connecting it to Claude Code, Codex or OpenCode |
-| [Servers](servers.md) | Adding MCP servers, and the config file in full |
-| [Command line](cli.md) | Every `tap` command, with sample output |
-| [Settings](settings.md) | When servers start, references, search size, deadlines and timeouts |
-| [How it works](how-it-works.md) | What the agent sees, connections, deadlines and caching |
-| [Remote](remote.md) | Sharing servers across machines over paired-device HTTPS |
+| [Install](install.md) | Getting tap, and connecting it to your coding agents |
+| [Servers](servers.md) | Adding servers, signing in, descriptions, pinned tools, limits, the config file |
+| [Command line](cli.md) | Every `tap` command |
+| [Settings](settings.md) | Timeouts, search size, the call log and the daemon |
+| [How it works](how-it-works.md) | What the agent sees, when servers run, and what happens when something fails |
+| [Remote](remote.md) | Using one machine's servers from others |
 
-Start with [Install](install.md), then [Servers](servers.md) to import or add servers.
-Addresses under `example.com`, tool IDs and paths in examples are illustrative; replace them
-with your own. Discover a server's actual tool IDs with `tap search --server NAME` before calling.
-
-Quick reference: `tap help`. For one command: `tap help COMMAND`.
+Start with [Install](install.md). Addresses under `example.com` are placeholders.
