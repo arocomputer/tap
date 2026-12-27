@@ -86,6 +86,16 @@ func Tokens(s string) []string {
 	return out
 }
 
+// spells reports whether the words of s are exactly words, in order.
+func spells(s string, words []string) bool {
+	n, same := 0, true
+	scan(s, func(w []byte) {
+		same = same && n < len(words) && string(w) == words[n]
+		n++
+	})
+	return same && n == len(words)
+}
+
 // term turns a word into the form it is indexed and asked under: nil for query filler, and
 // English plurals conservatively made singular. It may shorten or change w in place.
 func term(w []byte) []byte {
@@ -215,13 +225,13 @@ func Rank(tools []Tool, query string) []Match {
 	if !WithinLimits(len(tools), query) {
 		return nil
 	}
-	if asked := strings.Join(Tokens(query), " "); asked != "" {
+	if asked := Tokens(query); len(asked) > 0 {
 		named := []Match{}
 		for _, t := range tools {
 			_, name, _ := strings.Cut(t.ID, ".")
-			if strings.Join(Tokens(t.ID), " ") == asked {
+			if spells(t.ID, asked) {
 				named = append(named, Match{t, 2000})
-			} else if name != "" && strings.Join(Tokens(name), " ") == asked {
+			} else if name != "" && spells(name, asked) {
 				named = append(named, Match{t, 1000})
 			}
 		}
