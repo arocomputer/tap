@@ -22,45 +22,29 @@ env:
 
 jobs:
   # Whether the change touches anything the checks read. Prose, images and
-  # repository settings don't, so linux and macos are skipped for them. Any
-  # other path, a run by hand, or a failure here runs both.
-  changes:
+  # repository settings don't, so linux and macos are skipped for them. Go builds,
+  # vets and formats every folder, so a Go file is code wherever it is. A path no
+  # rule matches, or a run by hand, runs both.
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      code: ${{ steps.plan.outputs.code }}
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
       - id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # A pull request is checked as its merge into main, whose first parent is main.
-          # --no-renames lists both sides of a move, so a file moved into docs still counts.
-          case "$EVENT" in
-            pull_request) git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/paths" ;;
-            push) git diff --name-only --no-renames "$BEFORE" HEAD > "$RUNNER_TEMP/paths" || echo . > "$RUNNER_TEMP/paths" ;;
-            *) echo . > "$RUNNER_TEMP/paths" ;;
-          esac
-          code=false
-          while IFS= read -r path; do
-            case "$path" in
-              # Go builds, vets and formats every folder, so a Go file is code wherever it is.
-              *.go | .github/workflows/ci.yml) code=true ;;
-              docs/* | assets/* | .github/* | .githooks/*) ;;
-              README.md | AGENTS.md | CLAUDE.md | CHANGELOG.md | CONTRIBUTING.md | SECURITY.md) ;;
-              *) code=true ;;
-            esac
-          done < "$RUNNER_TEMP/paths"
-          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+        uses: arocomputer/actions/plan@58d8dd137eafb8c6a8a076e2b16f43e65592d3f1 # plan/v1.0.0
+        with:
+          rules: |
+            code: *.go .github/workflows/ci.yml
+            none: docs/* assets/* .github/* .githooks/*
+            none: README.md AGENTS.md CLAUDE.md CHANGELOG.md CONTRIBUTING.md SECURITY.md
 
   linux:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).code
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -86,8 +70,8 @@ jobs:
   # Everything ./x check runs except the formatting check and the release
   # archives, which come out the same on Linux, where releases are built.
   macos:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).code
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -112,3 +96,20 @@ jobs:
         with:
           path: ${{ env.GO_CACHE }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # The one check main's ruleset requires. It passes only when every job the
+  # change calls for passed, and the rest were skipped by plan.
+  gate:
+    name: ci
+    if: always()
+    needs: [plan, linux, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: arocomputer/actions/gate@0c465be85be491f9e554bf006414c4132ce57a6b # gate/v1.0.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          jobs: |
+            linux: code
+            macos: code
