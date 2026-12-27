@@ -44,9 +44,9 @@ var stops = map[string]bool{"a": true, "an": true, "the": true, "to": true, "of"
 
 // scan calls word with each lowercase word of s in turn, splitting identifiers and Unicode
 // text into words rather than substrings. A capital after an ASCII lowercase letter or digit
-// starts a new word. The bytes passed are only valid during the call.
-func scan(s string, word func([]byte)) {
-	var buf [64]byte
+// starts a new word. The bytes passed are only valid during the call. Words are built in
+// buf, which a caller scanning many strings passes again to save an allocation for each.
+func scan(s string, buf []byte, word func([]byte)) {
 	w := buf[:0]
 	var prev rune
 	for _, r := range s {
@@ -82,8 +82,18 @@ func scan(s string, word func([]byte)) {
 // Tokens returns the words of s, as scan finds them.
 func Tokens(s string) []string {
 	out := []string{}
-	scan(s, func(w []byte) { out = append(out, string(w)) })
+	scan(s, make([]byte, 0, 64), func(w []byte) { out = append(out, string(w)) })
 	return out
+}
+
+// spells reports whether the words of s are exactly words, in order.
+func spells(s string, buf []byte, words []string) bool {
+	n, same := 0, true
+	scan(s, buf, func(w []byte) {
+		same = same && n < len(words) && string(w) == words[n]
+		n++
+	})
+	return same && n == len(words)
 }
 
 // term turns a word into the form it is indexed and asked under: nil for query filler, and
@@ -104,7 +114,7 @@ func term(w []byte) []byte {
 func terms(s string) []string {
 	out := []string{}
 	seen := map[string]bool{}
-	scan(s, func(w []byte) {
+	scan(s, make([]byte, 0, 64), func(w []byte) {
 		if w = term(w); w != nil && !seen[string(w)] && len(out) < MaxQueryTerms {
 			seen[string(w)] = true
 			out = append(out, string(w))
@@ -114,56 +124,56 @@ func terms(s string) []string {
 }
 
 // schemaWords scans parameter names, descriptions and enum labels, not structural noise.
-func schemaWords(v any, word func([]byte)) {
+func schemaWords(v any, buf []byte, word func([]byte)) {
 	switch x := v.(type) {
 	case map[string]any:
 		for key, value := range x {
 			switch key {
 			case "description", "title":
 				if s, ok := value.(string); ok {
-					scan(s, word)
+					scan(s, buf, word)
 				}
 			case "enum":
 				labels, _ := value.([]any)
 				for _, label := range labels {
 					if s, ok := label.(string); ok {
-						scan(s, word)
+						scan(s, buf, word)
 					}
 				}
 			case "properties":
 				properties, _ := value.(map[string]any)
 				for name, property := range properties {
-					scan(name, word)
-					schemaWords(property, word)
+					scan(name, buf, word)
+					schemaWords(property, buf, word)
 				}
 			default:
-				schemaWords(value, word)
+				schemaWords(value, buf, word)
 			}
 		}
 	case []any:
 		for _, y := range x {
-			schemaWords(y, word)
+			schemaWords(y, buf, word)
 		}
 	}
 }
 
 // words calls word with every term of a tool and the field it stands in: 0 the id, 1 the
 // server, 2 the title and description, 3 the schema. The bytes are only valid during the call.
-func words(t Tool, word func(field int, w []byte)) {
+func words(t Tool, buf []byte, word func(field int, w []byte)) {
 	field := 0
 	emit := func(w []byte) {
 		if w = term(w); w != nil {
 			word(field, w)
 		}
 	}
-	scan(t.ID, emit)
+	scan(t.ID, buf, emit)
 	field = 1
-	scan(t.Server, emit)
+	scan(t.Server, buf, emit)
 	field = 2
-	scan(t.Definition.Title, emit)
-	scan(t.Definition.Description, emit)
+	scan(t.Definition.Title, buf, emit)
+	scan(t.Definition.Description, buf, emit)
 	field = 3
-	schemaWords(t.Definition.InputSchema, emit)
+	schemaWords(t.Definition.InputSchema, buf, emit)
 }
 
 // tally is what one tool holds of a query: how long each field is, and how often each field
@@ -183,10 +193,11 @@ func count(tools []Tool, q []string) []tally {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			buf := make([]byte, 0, 64)
 			for i := part; i < len(tools); i += workers {
 				d := &docs[i]
 				d.counts = counts[4*len(q)*i : 4*len(q)*(i+1)]
-				words(tools[i], func(f int, w []byte) {
+				words(tools[i], buf, func(f int, w []byte) {
 					d.lengths[f]++
 					for j, word := range q {
 						if string(w) == word {
@@ -215,13 +226,14 @@ func Rank(tools []Tool, query string) []Match {
 	if !WithinLimits(len(tools), query) {
 		return nil
 	}
-	if asked := strings.Join(Tokens(query), " "); asked != "" {
+	buf := make([]byte, 0, 64)
+	if asked := Tokens(query); len(asked) > 0 {
 		named := []Match{}
 		for _, t := range tools {
 			_, name, _ := strings.Cut(t.ID, ".")
-			if strings.Join(Tokens(t.ID), " ") == asked {
+			if spells(t.ID, buf, asked) {
 				named = append(named, Match{t, 2000})
-			} else if name != "" && strings.Join(Tokens(name), " ") == asked {
+			} else if name != "" && spells(name, buf, asked) {
 				named = append(named, Match{t, 1000})
 			}
 		}
@@ -251,7 +263,7 @@ func Rank(tools []Tool, query string) []Match {
 		}
 		candidate, ambiguous := "", false
 		for _, t := range tools {
-			words(t, func(_ int, w []byte) {
+			words(t, buf, func(_ int, w []byte) {
 				// One edit leaves the first or the last letter in place.
 				if (w[0] == word[0] || w[len(w)-1] == word[len(word)-1]) && string(w) != candidate && oneEdit(word, string(w)) {
 					ambiguous = ambiguous || candidate != ""
@@ -325,9 +337,6 @@ func oneEdit(a, b string) bool {
 	x, y := []rune(a), []rune(b)
 	if len(x) > len(y) {
 		x, y = y, x
-	}
-	if len(y)-len(x) > 1 {
-		return false
 	}
 	i, j, edits := 0, 0, 0
 	for i < len(x) && j < len(y) {
