@@ -6,8 +6,8 @@ Keep changes focused and write one test for each behavior worth protecting.
 Use Go 1.26 or newer and Python 3.9 or newer (standard library only):
 
 ```sh
-./x hooks                 # once per clone: the pre-commit hook
-./x check                 # fmt, vet, build, race tests and release-tool tests
+./x setup                 # once per clone: the Git hooks
+./x check                 # format, vet, build, race tests and release-tool tests
 ./x test ./internal/config # focused package tests
 ./x build -o tap ./cmd/tap # build the CLI
 ```
@@ -15,7 +15,7 @@ Use Go 1.26 or newer and Python 3.9 or newer (standard library only):
 `./x` defaults to `check`, which checks formatting without rewriting sources. CI on Linux and
 release checks use the same command, including `go test -race ./...`. CI on macOS runs vet, the
 build and the race tests, and both are skipped for a change to prose alone. `./x --help` lists
-targets; `./x fmt --check`, `./x lint`, `./x test` and `./x build` run individual checks.
+targets; `./x format --check`, `./x lint`, `./x test` and `./x build` run individual checks.
 Test and build arguments are forwarded to Go.
 
 Tests use local fixtures and temporary configs, without network access or your
@@ -38,7 +38,7 @@ Dependabot opens one weekly pull request for dependency and GitHub Actions updat
 ## Formula updates
 
 After publication, the release workflow writes the release's formula with
-`.github/release/formula.sh` and commits it to `Formula/tap.rb` in
+`scripts/release/formula.sh` and commits it to `Formula/tap.rb` in
 [arocomputer/homebrew-tap](https://github.com/arocomputer/homebrew-tap), but only
 while the release is the latest stable one, so a pre-release or an older tag
 never replaces it. The tap installs, tests and audits every formula on each

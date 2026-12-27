@@ -6,7 +6,7 @@
 # usage: changelog.sh vX.Y.Z NOTES_FILE
 set -eu
 
-[ "$#" -eq 2 ] || { echo 'usage: .github/release/changelog.sh vX.Y.Z NOTES_FILE' >&2; exit 2; }
+[ "$#" -eq 2 ] || { echo 'usage: scripts/release/changelog.sh vX.Y.Z NOTES_FILE' >&2; exit 2; }
 awk -v entry="## $1 · $(date -u +%Y-%m-%d)" -v notes="$2" '
     function emit() {
         print entry; print ""

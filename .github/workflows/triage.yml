@@ -1,4 +1,4 @@
-name: Triage
+name: triage
 
 # Labels pull requests by the areas they change, issues by their forms' Area and
 # Platform answers, and takes "status: needs info" off when the author replies:
@@ -19,7 +19,6 @@ concurrency:
 
 jobs:
   triage:
-    name: Label
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

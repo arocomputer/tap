@@ -7,13 +7,13 @@ cd "$(dirname "$0")"
 usage() {
     cat <<'EOF'
 usage: ./x [command] [args...]
+  setup              Point Git at the hooks in .githooks, once per clone
   check              Default; Go formatting, vet, build, race and release tests
-  fmt [--check]      Format Go sources, or check without writing
-  package-check      Build and verify release archives and formula tooling (offline)
+  format [--check]   Format Go sources, or check without writing
+  package            Build and verify release archives and formula tooling (offline)
   lint               Run go vet
   test [args...]     Forward arguments to go test (default: ./...)
   build [args...]    Forward arguments to go build (default: ./...)
-  hooks              Point Git at the hooks in .githooks, once per clone
   help | --help | -h Show this help
 EOF
 }
@@ -24,15 +24,15 @@ invalid() { usage >&2; exit 2; }
 # Hooks are installed per clone, so say when a check runs without them.
 hooks_hint() {
     [ -n "${CI-}" ] || [ "$(git config core.hooksPath 2> /dev/null)" = .githooks ] ||
-        echo "x: this clone's Git hooks aren't installed; run ./x hooks." >&2
+        echo "x: this clone's Git hooks aren't installed; run ./x setup." >&2
 }
 
 command=${1-check}
 if [ "$#" -gt 0 ]; then shift; fi
 
 case "$command" in
-    check|lint|hooks|package-check) [ "$#" -eq 0 ] || invalid ;;
-    fmt)
+    check|lint|setup|package) [ "$#" -eq 0 ] || invalid ;;
+    format)
         [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = "--check" ]; } || invalid
         ;;
     help|--help|-h) [ "$#" -eq 0 ] || invalid; usage; exit 0 ;;
@@ -41,16 +41,16 @@ esac
 case "$command" in
     check)
         hooks_hint
-        ./x fmt --check
+        ./x format --check
         ./x lint
         ./x build
         ./x test -race ./...
-        ./x package-check
+        ./x package
         ;;
-    package-check)
-        python3 -m unittest discover -s .github/release -p "test_*.py"
+    package)
+        python3 -m unittest discover -s scripts/release -p "test_*.py"
         ;;
-    fmt)
+    format)
         if [ "${1:-}" = "--check" ]; then
             unformatted=$(gofmt -l .)
             if [ -n "$unformatted" ]; then
@@ -61,7 +61,7 @@ case "$command" in
             gofmt -l -w .
         fi
         ;;
-    hooks) git config core.hooksPath .githooks; printf 'Hooks installed from .githooks.\n' ;;
+    setup) git config core.hooksPath .githooks; printf 'Hooks installed from .githooks.\n' ;;
     lint) go vet ./... ;;
     test)
         if [ "$#" -eq 0 ]; then set -- ./...; fi

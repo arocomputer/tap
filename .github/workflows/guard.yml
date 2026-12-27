@@ -1,4 +1,4 @@
-name: Guard
+name: guard
 
 # Checks every workflow (actionlint with ShellCheck, and zizmor) and scans the whole
 # history for secrets, with Aro's shared actions: https://github.com/arocomputer/actions
@@ -14,8 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Lint workflows
+  workflows:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -27,7 +26,6 @@ jobs:
       - uses: arocomputer/actions/lint@cb6d76b1d87cd5696ba6000c11447ec8326dcb15 # lint/v1.0.0
 
   secrets:
-    name: Scan for secrets
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
