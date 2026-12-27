@@ -14,7 +14,7 @@ Use Go 1.26 or newer and Python 3.9 or newer (standard library only):
 
 `./x` defaults to `check`, which checks formatting without rewriting sources. CI on Linux and
 release checks use the same command, including `go test -race ./...`. CI on macOS runs vet, the
-build and the race tests, and both are skipped for a change to prose alone. `./x --help` lists
+build and the race tests, and both are skipped for a change to prose alone; `ci` is the one check `main` requires. `./x --help` lists
 targets; `./x format --check`, `./x lint`, `./x test` and `./x build` run individual checks.
 Test and build arguments are forwarded to Go.
 
