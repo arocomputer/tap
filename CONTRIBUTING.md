@@ -12,8 +12,9 @@ Use Go 1.26 or newer and Python 3.9 or newer (standard library only):
 ./x build -o tap ./cmd/tap # build the CLI
 ```
 
-`./x` defaults to `check`, which checks formatting without rewriting sources. CI and
-release checks use the same command, including `go test -race ./...`. `./x --help` lists
+`./x` defaults to `check`, which checks formatting without rewriting sources. CI on Linux and
+release checks use the same command, including `go test -race ./...`. CI on macOS runs vet, the
+build and the race tests, and both are skipped for a change to prose alone. `./x --help` lists
 targets; `./x fmt --check`, `./x lint`, `./x test` and `./x build` run individual checks.
 Test and build arguments are forwarded to Go.
 
