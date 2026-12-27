@@ -13,28 +13,103 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Pull requests only read these caches. A run on main saves one when Go or go.sum changes.
+env:
+  GO_CACHE: |
+    ~/.cache/go-build
+    ~/Library/Caches/go-build
+    ~/go/pkg/mod
+
 jobs:
+  # Whether the change touches anything the checks read. Prose, images and
+  # repository settings don't, so Linux and macOS are skipped for them. Any
+  # other path, a run by hand, or a failure here runs both.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.plan.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked as its merge into main, whose first parent is main.
+          case "$EVENT" in
+            pull_request) git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths" ;;
+            push) git diff --name-only "$BEFORE" HEAD > "$RUNNER_TEMP/paths" || echo . > "$RUNNER_TEMP/paths" ;;
+            *) echo . > "$RUNNER_TEMP/paths" ;;
+          esac
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/ci.yml | .github/release/*) code=true ;;
+              docs/* | assets/* | .github/* | .husky/*) ;;
+              README.md | AGENTS.md | CLAUDE.md | CHANGELOG.md | CONTRIBUTING.md | SECURITY.md | TODO.md) ;;
+              *) code=true ;;
+            esac
+          done < "$RUNNER_TEMP/paths"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   Linux:
     name: Linux
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - id: go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26'
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - run: ./x check
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+  # Everything ./x check runs except the formatting check and the release
+  # archives, which come out the same on Linux, where releases are built.
   macOS:
     name: macOS
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - id: go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26'
-      - run: ./x check
+          cache: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+      - run: ./x lint
+      - run: ./x build
+      - run: ./x test -race ./...
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GO_CACHE }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
