@@ -50,7 +50,7 @@ jobs:
           while IFS= read -r path; do
             case "$path" in
               .github/workflows/ci.yml | .github/release/*) code=true ;;
-              docs/* | assets/* | .github/* | .husky/*) ;;
+              docs/* | assets/* | .github/* | .githooks/*) ;;
               README.md | AGENTS.md | CLAUDE.md | CHANGELOG.md | CONTRIBUTING.md | SECURITY.md | TODO.md) ;;
               *) code=true ;;
             esac
