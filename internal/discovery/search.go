@@ -338,9 +338,6 @@ func oneEdit(a, b string) bool {
 	if len(x) > len(y) {
 		x, y = y, x
 	}
-	if len(y)-len(x) > 1 {
-		return false
-	}
 	i, j, edits := 0, 0, 0
 	for i < len(x) && j < len(y) {
 		if x[i] == y[j] {
