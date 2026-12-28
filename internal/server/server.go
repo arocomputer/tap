@@ -99,13 +99,28 @@ func New(ctx context.Context, b registry.Backend, version string, pins []string,
 }
 
 // pin offers the pinned tools under names of their own, so that a permission given to one
-// never covers another. One that cannot be found now is left out of this session.
+// never covers another. One that cannot be found now is left out of this session. They are looked
+// up together, eight at a time, so that a slow server does not use up the time of the others.
 func pin(ctx context.Context, s *mcp.Server, b registry.Backend, pins []string, stderr io.Writer) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	type lookup struct {
+		found *registry.SearchResult
+		err   error
+	}
+	looked, slots := make([]lookup, len(pins)), make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, id := range pins {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			looked[i].found, looked[i].err = b.Search(ctx, registry.SearchRequest{IDs: []string{id}})
+		})
+	}
+	wg.Wait()
 	taken := map[string]bool{"search": true, "call": true}
-	for _, id := range pins {
-		found, err := b.Search(ctx, registry.SearchRequest{IDs: []string{id}})
+	for i, id := range pins {
+		found, err := looked[i].found, looked[i].err
 		name := PinName(id)
 		switch {
 		case err != nil:
