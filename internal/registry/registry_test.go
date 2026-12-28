@@ -2,10 +2,12 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -97,4 +99,24 @@ func TestForgottenSession(t *testing.T) {
 		}
 		current.Store(fresh())
 	}
+}
+
+// TestCallsShareASchema pins that calls at once can hold their arguments against one prepared
+// schema, each getting its own answer. The race detector checks the rest.
+func TestCallsShareASchema(t *testing.T) {
+	l := &toolList{Tools: []*mcp.Tool{{Name: "write", InputSchema: map[string]any{"type": "object", "required": []any{"to"},
+		"properties": map[string]any{"to": map[string]any{"$ref": "#/$defs/who"}}, "$defs": map[string]any{"who": map[string]any{"type": "string", "pattern": "^a"}}}}}}
+	server := &config.Server{Name: "mail"}
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if _, err := l.check(server, "write", json.RawMessage(`{"to":"ann"}`)); err != nil {
+				t.Error(err)
+			}
+			if _, err := l.check(server, "write", json.RawMessage(`{}`)); err == nil || err.Error() != "/to: required field is missing" {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }

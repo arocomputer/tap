@@ -125,7 +125,11 @@ func (l *toolList) check(server *config.Server, name string, args json.RawMessag
 		}
 		return nil, unknownTool(server.Name+"."+name, near)
 	}
-	err := Validate(tool.InputSchema, args)
+	schema, err := l.schema(tool)
+	if err != nil {
+		return tool, err
+	}
+	err = schema.validate(args)
 	var wrong *Failure
 	if errors.As(err, &wrong) && wrong.Code == "invalid_arguments" {
 		wrong.Recovery = "Look the tool up with search and ids for its input schema."

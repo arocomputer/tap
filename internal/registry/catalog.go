@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arocomputer/tap/internal/files"
@@ -24,8 +25,8 @@ const (
 	maxListBytes = 16 << 20
 )
 
-// toolList is what a server offered when it was last asked. It is never changed once made, so
-// it can be read without a lock, and it is kept on disk so a search need not start the server.
+// toolList is what a server offered when it was last asked. What it offers never changes once
+// made, so it can be read without a lock, and it is kept on disk so a search need not start the server.
 type toolList struct {
 	Name   string      `json:"name"`
 	Origin string      `json:"origin"`
@@ -38,6 +39,21 @@ type toolList struct {
 	Changed   []string  `json:"changed,omitempty"`
 	ChangedAt time.Time `json:"changedAt,omitzero"`
 	seen      time.Time
+	// schemas holds the input schemas of the tools called from this list, by name. A new list
+	// starts without any, so none outlives the definition it was made from.
+	schemas sync.Map
+}
+
+// schema gives a tool's input schema, preparing it at the first call.
+func (l *toolList) schema(tool *mcp.Tool) (*inputSchema, error) {
+	if s, ok := l.schemas.Load(tool.Name); ok {
+		return s.(*inputSchema), nil
+	}
+	s, err := prepare(tool.InputSchema)
+	if err == nil {
+		l.schemas.Store(tool.Name, s)
+	}
+	return s, err
 }
 
 func (l *toolList) find(name string) *mcp.Tool {
