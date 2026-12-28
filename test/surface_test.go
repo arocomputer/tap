@@ -83,6 +83,18 @@ func TestPins(t *testing.T) {
 	equal(t, output(t, b.run("pin")), "No tools are pinned.")
 }
 
+// TestSlowPin pins that a pinned tool whose server does not answer leaves the others in place.
+func TestSlowPin(t *testing.T) {
+	h := startRoot(t, map[string]any{"servers": map[string]any{"slow": definition("--hang-list"), "fixture": definition()},
+		"settings": map[string]any{"deadlineMs": 5000}, "pins": []string{"slow.echo", "fixture.echo"}})
+	h.initialize()
+	names := []any{}
+	for _, v := range h.request("tools/list", nil)["tools"].([]any) {
+		names = append(names, v.(map[string]any)["name"])
+	}
+	equal(t, names, []any{"call", "fixture_echo", "search"})
+}
+
 // TestNewProtocolRevision pins that an agent speaking the revision without a handshake is
 // served, with the results it requires.
 func TestNewProtocolRevision(t *testing.T) {

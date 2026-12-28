@@ -152,7 +152,10 @@ func TestAnnouncedChange(t *testing.T) {
 				tool := h.search(map[string]any{"ids": []string{"fixture.echo"}})["tools"].([]any)[0].(map[string]any)
 				return tool["description"] == "Updated echo contract."
 			})
-			contains(t, output(t, (&box{t: t, config: h.config}).run("list", "--cached")), "fixture changed the definition of echo on ")
+			// The lists are saved just after the search is answered, so another process sees them soon after.
+			eventually(t, "the saved change", func() bool {
+				return strings.Contains(output(t, (&box{t: t, config: h.config}).run("list", "--cached")), "fixture changed the definition of echo on ")
+			})
 		})
 	}
 }

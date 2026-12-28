@@ -12,24 +12,34 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-// Validate holds a JSON object of arguments against a tool's input schema. It fetches no
-// schema from anywhere, changes no value, and names what is wrong by path without repeating
-// what the agent sent.
-func Validate(schema any, args json.RawMessage) error {
+// inputSchema is a tool's input schema, ready to hold arguments against. It is not changed by
+// that, so calls under way at once share one.
+type inputSchema struct {
+	schema   jsonschema.Schema
+	resolved *jsonschema.Resolved
+}
+
+// prepare reads a tool's input schema. It fetches no schema from anywhere.
+func prepare(schema any) (*inputSchema, error) {
+	s := &inputSchema{}
 	b, err := wire.JSON(schema)
-	var s jsonschema.Schema
-	if err != nil || json.Unmarshal(b, &s) != nil {
-		return fail("schema_unavailable", "the tool's input schema is malformed", "Only its server can fix that.")
+	if err != nil || json.Unmarshal(b, &s.schema) != nil {
+		return nil, fail("schema_unavailable", "the tool's input schema is malformed", "Only its server can fix that.")
 	}
-	switch strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(s.Schema, "https://"), "http://"), "#") {
+	switch strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(s.schema.Schema, "https://"), "http://"), "#") {
 	case "", "json-schema.org/draft/2020-12/schema", "json-schema.org/draft-07/schema":
 	default:
-		return fail("schema_unavailable", "the tool's input schema uses a draft tap does not know", "tap reads draft-07 and draft 2020-12.")
+		return nil, fail("schema_unavailable", "the tool's input schema uses a draft tap does not know", "tap reads draft-07 and draft 2020-12.")
 	}
-	resolved, err := s.Resolve(nil)
-	if err != nil {
-		return fail("schema_unavailable", "the tool's input schema refers to something outside itself", "tap does not fetch schemas; its server must include them.")
+	if s.resolved, err = s.schema.Resolve(nil); err != nil {
+		return nil, fail("schema_unavailable", "the tool's input schema refers to something outside itself", "tap does not fetch schemas; its server must include them.")
 	}
+	return s, nil
+}
+
+// validate holds a JSON object of arguments against the schema. It changes no value, and names
+// what is wrong by path without repeating what the agent sent.
+func (s *inputSchema) validate(args json.RawMessage) error {
 	var values any
 	if json.Unmarshal(args, &values) != nil {
 		return fail("invalid_arguments", "the arguments are not JSON", "")
@@ -37,8 +47,8 @@ func Validate(schema any, args json.RawMessage) error {
 	if _, ok := values.(map[string]any); !ok {
 		return fail("invalid_arguments", "the arguments must be a JSON object", "")
 	}
-	if resolved.Validate(values) != nil {
-		message := diagnose(&s, values, "")
+	if s.resolved.Validate(values) != nil {
+		message := diagnose(&s.schema, values, "")
 		if message == "" {
 			message = "the arguments do not fit the tool's input schema"
 		}

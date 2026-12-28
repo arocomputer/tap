@@ -37,9 +37,14 @@ type Engine struct {
 	last   *snapshot
 	log    callLog
 
+	// saving is held while the lists are written, and taken before mu.
+	saving sync.Mutex
+
 	mu        sync.Mutex
 	instances map[string]*instance
 	catalogs  map[string]*catalog
+	// unsaved means a list changed since the lists were last written.
+	unsaved bool
 }
 
 // New makes an engine for the config at path. It starts nothing. What the servers print to

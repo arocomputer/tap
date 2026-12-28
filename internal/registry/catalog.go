@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arocomputer/tap/internal/files"
@@ -24,8 +25,8 @@ const (
 	maxListBytes = 16 << 20
 )
 
-// toolList is what a server offered when it was last asked. It is never changed once made, so
-// it can be read without a lock, and it is kept on disk so a search need not start the server.
+// toolList is what a server offered when it was last asked. What it offers never changes once
+// made, so it can be read without a lock, and it is kept on disk so a search need not start the server.
 type toolList struct {
 	Name   string      `json:"name"`
 	Origin string      `json:"origin"`
@@ -38,6 +39,21 @@ type toolList struct {
 	Changed   []string  `json:"changed,omitempty"`
 	ChangedAt time.Time `json:"changedAt,omitzero"`
 	seen      time.Time
+	// schemas holds the input schemas of the tools called from this list, by name. A new list
+	// starts without any, so none outlives the definition it was made from.
+	schemas sync.Map
+}
+
+// schema gives a tool's input schema, preparing it at the first call.
+func (l *toolList) schema(tool *mcp.Tool) (*inputSchema, error) {
+	if s, ok := l.schemas.Load(tool.Name); ok {
+		return s.(*inputSchema), nil
+	}
+	s, err := prepare(tool.InputSchema)
+	if err == nil {
+		l.schemas.Store(tool.Name, s)
+	}
+	return s, err
 }
 
 func (l *toolList) find(name string) *mcp.Tool {
@@ -164,6 +180,15 @@ func (e *Engine) ask(t *target, c *catalog) {
 	edition, before := c.edition, c.list
 	e.work(func() {
 		l, err := e.fetch(t)
+		// Lists never change once made, and only this refresh replaces before, so they are compared
+		// without the lock, which every request of every session needs.
+		var changed []string
+		same := false
+		if err == nil && before != nil {
+			changed, same = compare(before.Tools, l.Tools)
+		}
+		// Saving comes last, when nobody waits for this refresh or the lock any more.
+		defer e.save()
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		defer func() { close(c.asking); c.asking = nil }()
@@ -177,7 +202,7 @@ func (e *Engine) ask(t *target, c *catalog) {
 		if before != nil {
 			l.About = before.About
 			l.Changed, l.ChangedAt = before.Changed, before.ChangedAt
-			if changed := differences(before.Tools, l.Tools); len(changed) > 0 {
+			if len(changed) > 0 {
 				l.Changed, l.ChangedAt = changed, l.Listed
 				if e.stderr != nil {
 					fmt.Fprintf(human.Writer{W: e.stderr}, "tap: %s changed the definition of %s\n", t.Name, strings.Join(changed, ", "))
@@ -185,8 +210,8 @@ func (e *Engine) ask(t *target, c *catalog) {
 			}
 		}
 		c.list, c.retryAt, c.outdated = l, time.Time{}, c.edition != edition
-		if before == nil || !sameTools(before.Tools, l.Tools) || before.Notes != l.Notes {
-			e.save()
+		if before == nil || !same || before.Notes != l.Notes {
+			e.unsaved = true
 		}
 	})
 }
@@ -238,27 +263,22 @@ func (e *Engine) fetch(t *target) (*toolList, error) {
 	return l, nil
 }
 
-// differences names the tools in both lists whose definition is not the same.
-func differences(before, after []*mcp.Tool) []string {
+// compare names the tools in both lists whose definition is not the same, and reports whether
+// the lists are the same altogether, order included.
+func compare(before, after []*mcp.Tool) (changed []string, same bool) {
 	old := map[string]string{}
 	for _, tool := range before {
 		b, _ := json.Marshal(tool)
 		old[tool.Name] = string(b)
 	}
-	out := []string{}
 	for _, tool := range after {
 		b, _ := json.Marshal(tool)
 		if was, ok := old[tool.Name]; ok && was != string(b) {
-			out = append(out, tool.Name)
+			changed = append(changed, tool.Name)
 		}
 	}
-	return out
-}
-
-func sameTools(a, b []*mcp.Tool) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+	same = len(changed) == 0 && slices.EqualFunc(before, after, func(a, b *mcp.Tool) bool { return a.Name == b.Name })
+	return changed, same
 }
 
 // saved is the file that keeps the lists between runs. It holds no definitions or credentials;
@@ -286,8 +306,28 @@ func (e *Engine) restore() {
 }
 
 // save keeps the lists of the servers still configured, at most three for one server, which
-// has several when sessions expand its definition differently. The caller holds Engine.mu.
+// has several when sessions expand its definition differently. It does nothing when no list
+// changed since the last save, so servers that answer together share one.
 func (e *Engine) save() {
+	e.saving.Lock()
+	defer e.saving.Unlock()
+	s, ok := e.kept()
+	if !ok {
+		return
+	}
+	if b, err := json.Marshal(s); err == nil && len(b) <= maxListBytes {
+		_ = files.Replace(e.savedPath(), b)
+	}
+}
+
+// kept picks the lists to save, and reports whether any changed since it was last asked.
+func (e *Engine) kept() (saved, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.unsaved {
+		return saved{}, false
+	}
+	e.unsaved = false
 	s := saved{Version: 3, Lists: map[string]*toolList{}}
 	byName := map[string][]string{}
 	for key, c := range e.catalogs {
@@ -304,7 +344,5 @@ func (e *Engine) save() {
 			}
 		}
 	}
-	if b, err := json.Marshal(s); err == nil && len(b) <= maxListBytes {
-		_ = files.Replace(e.savedPath(), b)
-	}
+	return s, true
 }
