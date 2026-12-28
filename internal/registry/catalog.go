@@ -171,6 +171,8 @@ func (e *Engine) ask(t *target, c *catalog) {
 		if err == nil && before != nil {
 			changed, same = compare(before.Tools, l.Tools)
 		}
+		// Saving comes last, when nobody waits for this refresh or the lock any more.
+		defer e.save()
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		defer func() { close(c.asking); c.asking = nil }()
@@ -193,7 +195,7 @@ func (e *Engine) ask(t *target, c *catalog) {
 		}
 		c.list, c.retryAt, c.outdated = l, time.Time{}, c.edition != edition
 		if before == nil || !same || before.Notes != l.Notes {
-			e.save()
+			e.unsaved = true
 		}
 	})
 }
@@ -288,8 +290,28 @@ func (e *Engine) restore() {
 }
 
 // save keeps the lists of the servers still configured, at most three for one server, which
-// has several when sessions expand its definition differently. The caller holds Engine.mu.
+// has several when sessions expand its definition differently. It does nothing when no list
+// changed since the last save, so servers that answer together share one.
 func (e *Engine) save() {
+	e.saving.Lock()
+	defer e.saving.Unlock()
+	s, ok := e.kept()
+	if !ok {
+		return
+	}
+	if b, err := json.Marshal(s); err == nil && len(b) <= maxListBytes {
+		_ = files.Replace(e.savedPath(), b)
+	}
+}
+
+// kept picks the lists to save, and reports whether any changed since it was last asked.
+func (e *Engine) kept() (saved, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.unsaved {
+		return saved{}, false
+	}
+	e.unsaved = false
 	s := saved{Version: 3, Lists: map[string]*toolList{}}
 	byName := map[string][]string{}
 	for key, c := range e.catalogs {
@@ -306,7 +328,5 @@ func (e *Engine) save() {
 			}
 		}
 	}
-	if b, err := json.Marshal(s); err == nil && len(b) <= maxListBytes {
-		_ = files.Replace(e.savedPath(), b)
-	}
+	return s, true
 }
