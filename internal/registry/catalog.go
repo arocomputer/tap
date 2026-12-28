@@ -164,6 +164,13 @@ func (e *Engine) ask(t *target, c *catalog) {
 	edition, before := c.edition, c.list
 	e.work(func() {
 		l, err := e.fetch(t)
+		// Lists never change once made, and only this refresh replaces before, so they are compared
+		// without the lock, which every request of every session needs.
+		var changed []string
+		same := false
+		if err == nil && before != nil {
+			changed, same = compare(before.Tools, l.Tools)
+		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		defer func() { close(c.asking); c.asking = nil }()
@@ -177,7 +184,7 @@ func (e *Engine) ask(t *target, c *catalog) {
 		if before != nil {
 			l.About = before.About
 			l.Changed, l.ChangedAt = before.Changed, before.ChangedAt
-			if changed := differences(before.Tools, l.Tools); len(changed) > 0 {
+			if len(changed) > 0 {
 				l.Changed, l.ChangedAt = changed, l.Listed
 				if e.stderr != nil {
 					fmt.Fprintf(human.Writer{W: e.stderr}, "tap: %s changed the definition of %s\n", t.Name, strings.Join(changed, ", "))
@@ -185,7 +192,7 @@ func (e *Engine) ask(t *target, c *catalog) {
 			}
 		}
 		c.list, c.retryAt, c.outdated = l, time.Time{}, c.edition != edition
-		if before == nil || !sameTools(before.Tools, l.Tools) || before.Notes != l.Notes {
+		if before == nil || !same || before.Notes != l.Notes {
 			e.save()
 		}
 	})
@@ -238,27 +245,22 @@ func (e *Engine) fetch(t *target) (*toolList, error) {
 	return l, nil
 }
 
-// differences names the tools in both lists whose definition is not the same.
-func differences(before, after []*mcp.Tool) []string {
+// compare names the tools in both lists whose definition is not the same, and reports whether
+// the lists are the same altogether, order included.
+func compare(before, after []*mcp.Tool) (changed []string, same bool) {
 	old := map[string]string{}
 	for _, tool := range before {
 		b, _ := json.Marshal(tool)
 		old[tool.Name] = string(b)
 	}
-	out := []string{}
 	for _, tool := range after {
 		b, _ := json.Marshal(tool)
 		if was, ok := old[tool.Name]; ok && was != string(b) {
-			out = append(out, tool.Name)
+			changed = append(changed, tool.Name)
 		}
 	}
-	return out
-}
-
-func sameTools(a, b []*mcp.Tool) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+	same = len(changed) == 0 && slices.EqualFunc(before, after, func(a, b *mcp.Tool) bool { return a.Name == b.Name })
+	return changed, same
 }
 
 // saved is the file that keeps the lists between runs. It holds no definitions or credentials;
