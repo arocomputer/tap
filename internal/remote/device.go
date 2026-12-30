@@ -21,7 +21,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/arocomputer/tap/internal/files"
+	"github.com/arocomputer/tap/v2/internal/files"
 )
 
 const (

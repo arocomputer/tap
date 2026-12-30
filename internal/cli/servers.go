@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arocomputer/tap/internal/agents"
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/registry"
-	"github.com/arocomputer/tap/internal/remote"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/agents"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/remote"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // pairs turns KEY=VALUE flags into an object, in the order given.

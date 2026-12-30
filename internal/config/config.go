@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/arocomputer/tap/internal/files"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/files"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // Path returns TAP_CONFIG, or ~/.tap/servers.json when it is empty.

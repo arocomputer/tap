@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arocomputer/tap/internal/files"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/files"
+	"github.com/arocomputer/tap/v2/internal/wire"
 	sdk "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"

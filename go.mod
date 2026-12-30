@@ -1,4 +1,4 @@
-module github.com/arocomputer/tap
+module github.com/arocomputer/tap/v2
 
 go 1.26.0
 

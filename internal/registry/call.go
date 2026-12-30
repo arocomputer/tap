@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/discovery"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/discovery"
+	"github.com/arocomputer/tap/v2/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

@@ -16,6 +16,8 @@ tag=${1:-}
 case $tag in v[0-9]*.[0-9]*.[0-9]*) ;; *) fail "usage: scripts/release/release.sh vX.Y.Z" ;; esac
 command -v gh >/dev/null 2>&1 || fail "needs gh, the GitHub CLI"
 cd "$(git rev-parse --show-toplevel)"
+# Go finds a release only when the module path ends in its major version, from v2 on.
+grep -q "^module .*/${tag%%.*}\$" go.mod || fail "$tag needs a module path that ends in /${tag%%.*} in go.mod and every import"
 
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || fail "run it on main"
 [ -z "$(git status --porcelain)" ] || fail "commit or set aside your changes first"

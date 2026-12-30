@@ -19,12 +19,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arocomputer/tap/internal/api"
-	"github.com/arocomputer/tap/internal/auth"
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/daemon"
-	"github.com/arocomputer/tap/internal/registry"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/api"
+	"github.com/arocomputer/tap/v2/internal/auth"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/daemon"
+	"github.com/arocomputer/tap/v2/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // DefaultAddr is where a host listens unless told otherwise: on this machine alone, so that

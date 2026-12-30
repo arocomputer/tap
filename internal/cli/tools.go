@@ -8,10 +8,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/registry"
-	"github.com/arocomputer/tap/internal/server"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/server"
+	"github.com/arocomputer/tap/v2/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

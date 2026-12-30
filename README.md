@@ -54,7 +54,7 @@ brew install arocomputer/tap/tap
 With Go 1.26 or newer:
 
 ```sh
-go install github.com/arocomputer/tap/cmd/tap@latest
+go install github.com/arocomputer/tap/v2/cmd/tap@latest
 ```
 
 Or build from source with Go 1.26 or newer:

@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/arocomputer/tap/internal/api"
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/api"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/registry"
 )
 
 // linger is how long the daemon stays with no session, so that the next agent finds its

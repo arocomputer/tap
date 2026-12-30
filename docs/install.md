@@ -61,7 +61,7 @@ Use the filename of the release you downloaded. Make sure `~/.local/bin` is on y
 With Go 1.26 or newer:
 
 ```sh
-go install github.com/arocomputer/tap/cmd/tap@latest
+go install github.com/arocomputer/tap/v2/cmd/tap@latest
 ```
 
 Make sure Go's binary directory (normally `~/go/bin`) is on your `PATH`.
