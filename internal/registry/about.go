@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/arocomputer/tap/internal/discovery"
+	"github.com/arocomputer/tap/v2/internal/discovery"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

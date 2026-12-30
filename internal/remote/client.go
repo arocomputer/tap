@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arocomputer/tap/internal/api"
-	"github.com/arocomputer/tap/internal/auth"
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/api"
+	"github.com/arocomputer/tap/v2/internal/auth"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/registry"
 )
 
 // Client uses a host's servers as a registry.Backend, and administers them.

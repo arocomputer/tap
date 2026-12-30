@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // Server is one server an agent has, in tap's shape, under a name tap accepts.

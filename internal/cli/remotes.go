@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/arocomputer/tap/internal/auth"
-	"github.com/arocomputer/tap/internal/config"
-	"github.com/arocomputer/tap/internal/remote"
+	"github.com/arocomputer/tap/v2/internal/auth"
+	"github.com/arocomputer/tap/v2/internal/config"
+	"github.com/arocomputer/tap/v2/internal/remote"
 	"golang.org/x/term"
 )
 

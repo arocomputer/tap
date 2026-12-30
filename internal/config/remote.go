@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/arocomputer/tap/internal/files"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/files"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // Remote is a paired machine whose servers this one can use. The device's token is kept apart,

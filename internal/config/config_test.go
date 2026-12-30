@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 func write(t *testing.T, text string) string {

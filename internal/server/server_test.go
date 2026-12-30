@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arocomputer/tap/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/registry"
 )
 
 // TestIntroduceStaysSmall pins that the text every session loads names what it can and counts

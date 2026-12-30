@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/arocomputer/tap/internal/registry"
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/registry"
+	"github.com/arocomputer/tap/v2/internal/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

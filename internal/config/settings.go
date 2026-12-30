@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 const maxIdleMs = 86400000

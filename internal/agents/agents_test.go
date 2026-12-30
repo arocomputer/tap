@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/arocomputer/tap/internal/wire"
+	"github.com/arocomputer/tap/v2/internal/wire"
 )
 
 // read writes one agent's config and returns what Read makes of it, as JSON.
